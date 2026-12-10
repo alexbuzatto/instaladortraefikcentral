@@ -85,6 +85,7 @@ def test_read_acme_json_any_resolver_and_ssl_status(isolated_env, monkeypatch):
         "EXPIRED_CERT": ((now - timedelta(days=3)).isoformat(), -3, "R11"),
     }
     monkeypatch.setattr(ssl_manager, "_parse_cert_metadata", lambda b64: meta_map[b64])
+    monkeypatch.setattr(ssl_manager, "_probe_live_tls", lambda _dom: None)
 
     # Remove wildcard from first cert so pending.riquest.com.br stays pending; test wildcard separately
     acme_payload["customresolver"]["Certificates"][0]["domain"]["sans"] = ["api.riquest.com.br"]
@@ -105,3 +106,38 @@ def test_read_acme_json_any_resolver_and_ssl_status(isolated_env, monkeypatch):
         "pending": 1,
         "no_dns": 1,
     }
+
+
+def test_ssl_live_tls_fallback_for_cloudflare_domains(isolated_env, monkeypatch):
+    servers_manager.add_server(
+        name="srv-braundev",
+        ip="192.168.25.105",
+        port=443,
+        domains=["painel.braundev.com.br", "semcert.braundev.com.br"],
+    )
+
+    monkeypatch.setattr(docker_manager, "read_acme_json", lambda: [])
+
+    def fake_probe(domain: str):
+        if domain == "painel.braundev.com.br":
+            return {
+                "main": domain,
+                "not_after": "2027-01-18T23:04:19+00:00",
+                "days_left": 39,
+                "issuer": "WE1",
+                "has_cert": True,
+                "source": "live_tls",
+            }
+        return None
+
+    monkeypatch.setattr(ssl_manager, "_probe_live_tls", fake_probe)
+
+    res = ssl_manager.get_ssl_status()
+    by_dom = {item["domain"]: item for item in res["items"]}
+
+    assert by_dom["painel.braundev.com.br"]["status"] == "valid"
+    assert by_dom["painel.braundev.com.br"]["days_left"] == 39
+    assert by_dom["painel.braundev.com.br"]["issuer"] == "WE1"
+    assert by_dom["semcert.braundev.com.br"]["status"] == "pending"
+    assert res["summary"]["valid"] == 1
+    assert res["summary"]["pending"] == 1

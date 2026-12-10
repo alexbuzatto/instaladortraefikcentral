@@ -1,30 +1,33 @@
-"""SSL certificate inspection combining servers.yml, acme.json, and DNS status."""
+"""SSL certificate inspection combining servers.yml, acme.json, live TLS, and DNS status."""
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import re
 import shutil
+import socket
+import ssl
 import subprocess
 from typing import Any
 
 from app.services import docker_manager, servers_manager
 
 
-def _parse_cert_metadata(cert_b64: str) -> tuple[str | None, int | None, str | None]:
-    """Decode PEM certificate from acme.json and inspect expiry + issuer via openssl."""
-    if not cert_b64 or not shutil.which("openssl"):
-        return None, None, None
+def _parse_pem_metadata(pem_bytes: bytes) -> tuple[str | None, int | None, str | None, bool]:
+    """Inspect PEM certificate expiry, issuer, and default-cert flag via openssl."""
+    if not pem_bytes or not shutil.which("openssl"):
+        return None, None, None, False
     try:
-        pem_bytes = base64.b64decode(cert_b64)
         proc = subprocess.run(
-            ["openssl", "x509", "-noout", "-enddate", "-issuer"],
+            ["openssl", "x509", "-noout", "-enddate", "-issuer", "-subject"],
             input=pem_bytes,
             capture_output=True,
             timeout=5,
         )
         if proc.returncode != 0:
-            return None, None, None
+            return None, None, None, False
         out = proc.stdout.decode("utf-8", errors="ignore")
+        is_default = "TRAEFIK DEFAULT CERT" in out.upper()
 
         not_after: str | None = None
         days_left: int | None = None
@@ -43,9 +46,49 @@ def _parse_cert_metadata(cert_b64: str) -> tuple[str | None, int | None, str | N
             o_match = re.search(r"O\s*=\s*([^,/]+)", raw_iss)
             issuer = (cn_match.group(1) if cn_match else (o_match.group(1) if o_match else raw_iss)).strip()
 
-        return not_after, days_left, issuer
+        return not_after, days_left, issuer, is_default
+    except Exception:
+        return None, None, None, False
+
+
+def _parse_cert_metadata(cert_b64: str) -> tuple[str | None, int | None, str | None]:
+    """Decode base64 PEM certificate from acme.json and inspect expiry + issuer."""
+    if not cert_b64:
+        return None, None, None
+    try:
+        pem_bytes = base64.b64decode(cert_b64)
     except Exception:
         return None, None, None
+    not_after, days_left, issuer, _ = _parse_pem_metadata(pem_bytes)
+    return not_after, days_left, issuer
+
+
+def _probe_live_tls(domain: str, timeout: float = 3.5) -> dict[str, Any] | None:
+    """Connect to domain:443 to read live TLS certificate (e.g. Cloudflare proxy certs)."""
+    try:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        with socket.create_connection((domain, 443), timeout=timeout) as sock:
+            sock.settimeout(timeout)
+            with ctx.wrap_socket(sock, server_hostname=domain) as ssock:
+                der = ssock.getpeercert(binary_form=True)
+        if not der:
+            return None
+        pem = ssl.DER_cert_to_PEM_cert(der).encode("utf-8")
+        not_after, days_left, issuer, is_default = _parse_pem_metadata(pem)
+        if is_default or not_after is None:
+            return None
+        return {
+            "main": domain,
+            "not_after": not_after,
+            "days_left": days_left,
+            "issuer": issuer,
+            "has_cert": True,
+            "source": "live_tls",
+        }
+    except Exception:
+        return None
 
 
 def _lookup_cert(domain: str, cert_by_domain: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
@@ -96,6 +139,20 @@ def get_ssl_status(allowed_servers: set[str] | None = None) -> dict[str, Any]:
 
     all_domains = sorted({d for s in servers for d in s["domains"]})
     dns_map = {r["domain"]: r["valid"] for r in servers_manager.check_dns_domains(all_domains)}
+
+    missing_domains = sorted(
+        {
+            d
+            for d in all_domains
+            if dns_map.get(d, False) and _lookup_cert(d, cert_by_domain) is None
+        }
+    )
+    if missing_domains:
+        with ThreadPoolExecutor(max_workers=min(15, len(missing_domains))) as pool:
+            probed = list(pool.map(_probe_live_tls, missing_domains))
+        for dom, info in zip(missing_domains, probed):
+            if info is not None:
+                cert_by_domain[dom.lower()] = info
 
     items: list[dict[str, Any]] = []
     summary = {
