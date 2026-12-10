@@ -258,7 +258,8 @@ export function NetworkServicesPage() {
           "sudo ufw reload",
         ].join("\n");
 
-  const keyCmd = "docker exec $(docker ps -qf name=rustdesk_hbbs) cat /root/id_ed25519.pub";
+  const keyCmd =
+    'cat "$(docker volume inspect rustdesk_data --format \'{{.Mountpoint}}\')/id_ed25519.pub"; echo';
 
   return (
     <div className="space-y-6">
