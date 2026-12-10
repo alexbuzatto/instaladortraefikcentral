@@ -1,8 +1,24 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Network, Save, Trash2, Video, Monitor } from "lucide-react";
+import {
+  ArrowRight,
+  Check,
+  Copy,
+  Info,
+  Monitor,
+  Network,
+  Router,
+  Save,
+  ShieldAlert,
+  Terminal,
+  Trash2,
+  Video,
+} from "lucide-react";
 import { Badge } from "../components/Badge";
 import { useToast } from "../contexts/ToastContext";
 import { api } from "../lib/api";
+
+type GuideService = "rustdesk" | "go2rtc";
+type FirewallTab = "generic" | "mikrotik" | "linux";
 
 export function NetworkServicesPage() {
   const { notify } = useToast();
@@ -20,6 +36,11 @@ export function NetworkServicesPage() {
   const [rdIp, setRdIp] = useState("");
   const [rdWebPorts, setRdWebPorts] = useState(false);
   const [savingRd, setSavingRd] = useState(false);
+
+  // Interactive guide state
+  const [guideService, setGuideService] = useState<GuideService>("rustdesk");
+  const [fwTab, setFwTab] = useState<FirewallTab>("generic");
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -43,6 +64,17 @@ export function NetworkServicesPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const handleCopy = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      notify("Comandos copiados para a área de transferência!");
+      setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 2000);
+    } catch {
+      notify("Não foi possível copiar automaticamente.", "warning");
+    }
+  };
 
   const handleSaveGo2Rtc = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -109,6 +141,125 @@ export function NetworkServicesPage() {
 
   if (loading) return <div className="text-sm text-slate-500">Carregando serviços TCP/UDP...</div>;
 
+  const rdTargetIp = rdIp.trim() || "<IP-SERVIDOR-RUSTDESK>";
+  const goTargetIp = goIp.trim() || "<IP-SERVIDOR-GO2RTC>";
+  const goPub = Number(goPublicPort) || 8555;
+  const goDst = Number(goTargetPort) || 8555;
+
+  const rustdeskPorts = [
+    {
+      port: "21115",
+      proto: "TCP",
+      service: "hbbs (ID Server)",
+      role: "Teste de tipo de NAT entre clientes",
+      required: true,
+      active: true,
+    },
+    {
+      port: "21116",
+      proto: "TCP",
+      service: "hbbs (ID Server)",
+      role: "TCP Hole Punching e estabelecimento de sessão",
+      required: true,
+      active: true,
+    },
+    {
+      port: "21116",
+      proto: "UDP",
+      service: "hbbs (ID Server)",
+      role: "Registro de ID e Heartbeat (crítica: sem UDP o cliente fica 'Não pronto')",
+      required: true,
+      active: true,
+    },
+    {
+      port: "21117",
+      proto: "TCP",
+      service: "hbbr (Relay Server)",
+      role: "Tráfego criptografado via Relay quando o P2P direto não conecta",
+      required: true,
+      active: true,
+    },
+    {
+      port: "21118",
+      proto: "TCP",
+      service: "hbbs (WebSocket)",
+      role: "Suporte ao Web Client (acesso pelo navegador)",
+      required: false,
+      active: rdWebPorts,
+    },
+    {
+      port: "21119",
+      proto: "TCP",
+      service: "hbbr (WebSocket)",
+      role: "Relay WebSocket para o Web Client",
+      required: false,
+      active: rdWebPorts,
+    },
+  ];
+
+  const go2rtcPorts = [
+    {
+      port: String(goPub),
+      proto: "TCP",
+      service: `go2rtc (${goTargetIp}:${goDst})`,
+      role: "Conexão WebRTC via TCP (fallback quando UDP direto falha)",
+      required: true,
+      active: true,
+    },
+    {
+      port: String(goPub),
+      proto: "UDP",
+      service: `go2rtc (${goTargetIp}:${goDst})`,
+      role: "Mídia WebRTC em tempo real / ICE (menor latência)",
+      required: true,
+      active: true,
+    },
+  ];
+
+  const mikrotikScript =
+    guideService === "rustdesk"
+      ? [
+          "# Substitua <IP_TRAEFIK_CENTRAL> pelo IP interno do servidor onde o Traefik Central roda",
+          "# Opcional: adicione in-interface=<INTERFACE_WAN> para restringir apenas à entrada WAN",
+          "/ip firewall nat",
+          'add chain=dstnat protocol=tcp dst-port=21115 action=dst-nat to-addresses=<IP_TRAEFIK_CENTRAL> to-ports=21115 comment="RustDesk hbbs NAT test"',
+          'add chain=dstnat protocol=tcp dst-port=21116 action=dst-nat to-addresses=<IP_TRAEFIK_CENTRAL> to-ports=21116 comment="RustDesk hbbs TCP"',
+          'add chain=dstnat protocol=udp dst-port=21116 action=dst-nat to-addresses=<IP_TRAEFIK_CENTRAL> to-ports=21116 comment="RustDesk hbbs UDP (critica)"',
+          'add chain=dstnat protocol=tcp dst-port=21117 action=dst-nat to-addresses=<IP_TRAEFIK_CENTRAL> to-ports=21117 comment="RustDesk hbbr Relay"',
+          ...(rdWebPorts
+            ? [
+                'add chain=dstnat protocol=tcp dst-port=21118 action=dst-nat to-addresses=<IP_TRAEFIK_CENTRAL> to-ports=21118 comment="RustDesk Web hbbs"',
+                'add chain=dstnat protocol=tcp dst-port=21119 action=dst-nat to-addresses=<IP_TRAEFIK_CENTRAL> to-ports=21119 comment="RustDesk Web hbbr"',
+              ]
+            : []),
+        ].join("\n")
+      : [
+          "# Substitua <IP_TRAEFIK_CENTRAL> pelo IP interno do servidor do Traefik Central",
+          "/ip firewall nat",
+          `add chain=dstnat protocol=tcp dst-port=${goPub} action=dst-nat to-addresses=<IP_TRAEFIK_CENTRAL> to-ports=${goPub} comment="go2rtc WebRTC TCP"`,
+          `add chain=dstnat protocol=udp dst-port=${goPub} action=dst-nat to-addresses=<IP_TRAEFIK_CENTRAL> to-ports=${goPub} comment="go2rtc WebRTC UDP"`,
+        ].join("\n");
+
+  const linuxUfwScript =
+    guideService === "rustdesk"
+      ? [
+          "# Se o Traefik Central usar UFW no host (e libere as mesmas portas no Firewall da VPS/Cloud):",
+          "sudo ufw allow 21115/tcp",
+          "sudo ufw allow 21116/tcp",
+          "sudo ufw allow 21116/udp",
+          "sudo ufw allow 21117/tcp",
+          ...(rdWebPorts ? ["sudo ufw allow 21118/tcp", "sudo ufw allow 21119/tcp"] : []),
+          "sudo ufw reload",
+        ].join("\n")
+      : [
+          "# Se o Traefik Central usar UFW no host (e libere as mesmas portas no Firewall da VPS/Cloud):",
+          `sudo ufw allow ${goPub}/tcp`,
+          `sudo ufw allow ${goPub}/udp`,
+          "sudo ufw reload",
+        ].join("\n");
+
+  const keyCmd = "docker exec $(docker ps -qf name=rustdesk_hbbs) cat /root/id_ed25519.pub";
+
   return (
     <div className="space-y-6">
       <div>
@@ -118,7 +269,37 @@ export function NetworkServicesPage() {
         </h1>
         <p className="text-sm text-slate-500 dark:text-slate-400">
           Publica portas brutas em <code className="font-mono">mode: host</code> no Traefik Central
-          com rollback automático em caso de falha.
+          para serviços que não usam HTTP/HTTPS.
+        </p>
+      </div>
+
+      {/* How traffic flows banner */}
+      <div className="rounded-2xl border border-blue-200 dark:border-blue-900/70 bg-blue-50/70 dark:bg-blue-950/30 p-4 space-y-2">
+        <div className="flex items-center gap-2 text-sm font-semibold text-blue-900 dark:text-blue-200">
+          <Info className="h-4 w-4 text-blue-600 dark:text-blue-400 shrink-0" />
+          Como o tráfego chega até o servidor destino
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300 font-medium">
+          <span className="rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2.5 py-1">
+            Internet (Cliente)
+          </span>
+          <ArrowRight className="h-3.5 w-3.5 text-blue-500" />
+          <span className="rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2.5 py-1">
+            Roteador / Firewall (Port Forward)
+          </span>
+          <ArrowRight className="h-3.5 w-3.5 text-blue-500" />
+          <span className="rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2.5 py-1">
+            Traefik Central (IP desta máquina)
+          </span>
+          <ArrowRight className="h-3.5 w-3.5 text-blue-500" />
+          <span className="rounded-lg bg-blue-600 text-white px-2.5 py-1">
+            Servidor Destino (ex: {guideService === "rustdesk" ? rdTargetIp : goTargetIp})
+          </span>
+        </div>
+        <p className="text-xs text-slate-600 dark:text-slate-400">
+          <strong>Importante:</strong> essas portas usam protocolo binário próprio (TCP/UDP bruto),{" "}
+          <strong>não</strong> passam pela porta HTTPS 443 e <strong>não</strong> funcionam atrás da
+          nuvem laranja da Cloudflare (o domínio usado deve estar em modo <em>Somente DNS</em>).
         </p>
       </div>
 
@@ -180,6 +361,11 @@ export function NetworkServicesPage() {
                 className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
               />
             </div>
+          </div>
+
+          <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/70 p-3 text-xs text-slate-600 dark:text-slate-300">
+            Encaminhe a porta <strong>{goPub}/TCP + {goPub}/UDP</strong> no seu roteador/firewall
+            para o <strong>IP do Traefik Central</strong>. Veja o passo a passo abaixo.
           </div>
 
           <div className="flex items-center justify-between gap-2 pt-2">
@@ -249,14 +435,17 @@ export function NetworkServicesPage() {
             Incluir portas Web Client (21118/TCP e 21119/TCP)
           </label>
 
-          <div className="rounded-xl bg-blue-50/70 dark:bg-blue-950/40 border border-blue-200/70 dark:border-blue-900/60 p-3 text-xs text-blue-900 dark:text-blue-200 space-y-1">
+          <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/70 p-3 text-xs text-slate-600 dark:text-slate-300 space-y-1">
             <div>
-              <strong>MikroTik:</strong> encaminhe <code className="font-mono">21115-21117/TCP</code> e{" "}
-              <code className="font-mono">21116/UDP</code> para o IP deste Traefik Central.
+              Portas encaminhadas para <strong>{rdTargetIp}</strong>:{" "}
+              <code className="font-mono">
+                21115/TCP, 21116/TCP, 21116/UDP, 21117/TCP
+                {rdWebPorts ? ", 21118/TCP, 21119/TCP" : ""}
+              </code>
             </div>
             <div>
-              <strong>Dica P2P:</strong> se clientes ficarem online mas travarem ao abrir a tela, use{" "}
-              <code className="font-mono">ALWAYS_USE_RELAY=Y</code> no <code className="font-mono">hbbs</code>.
+              Consulte o <strong>Guia Detalhado</strong> abaixo para regras em qualquer roteador,
+              MikroTik, UFW/VPS e configuração do cliente RustDesk.
             </div>
           </div>
 
@@ -284,6 +473,252 @@ export function NetworkServicesPage() {
             </button>
           </div>
         </form>
+      </div>
+
+      {/* Detailed Network, Ports & Firewall Guide */}
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
+          <div className="flex items-center gap-2.5">
+            <Router className="h-5 w-5 text-blue-600 dark:text-blue-400" />
+            <div>
+              <h2 className="font-semibold text-base">
+                Guia Detalhado de Portas, Roteadores e Firewalls
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                O que cada porta faz e como liberar no seu roteador, firewall ou VPS
+              </p>
+            </div>
+          </div>
+
+          <div className="inline-flex rounded-xl bg-slate-100 dark:bg-slate-800 p-1 text-xs font-medium">
+            <button
+              type="button"
+              onClick={() => setGuideService("rustdesk")}
+              className={`px-3 py-1.5 rounded-lg transition-colors ${
+                guideService === "rustdesk"
+                  ? "bg-blue-600 text-white shadow-sm"
+                  : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+              }`}
+            >
+              RustDesk (hbbs + hbbr)
+            </button>
+            <button
+              type="button"
+              onClick={() => setGuideService("go2rtc")}
+              className={`px-3 py-1.5 rounded-lg transition-colors ${
+                guideService === "go2rtc"
+                  ? "bg-blue-600 text-white shadow-sm"
+                  : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+              }`}
+            >
+              go2rtc / WebRTC
+            </button>
+          </div>
+        </div>
+
+        {/* Port Table */}
+        <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+          <table className="w-full text-xs">
+            <thead className="bg-slate-50 dark:bg-slate-800/60 text-left uppercase text-slate-500">
+              <tr>
+                <th className="px-4 py-2.5">Porta</th>
+                <th className="px-4 py-2.5">Protocolo</th>
+                <th className="px-4 py-2.5">Serviço / Destino</th>
+                <th className="px-4 py-2.5">Para que serve</th>
+                <th className="px-4 py-2.5">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+              {(guideService === "rustdesk" ? rustdeskPorts : go2rtcPorts).map((row) => (
+                <tr key={`${row.port}-${row.proto}`} className={!row.active ? "opacity-50" : ""}>
+                  <td className="px-4 py-2.5 font-mono font-semibold">{row.port}</td>
+                  <td className="px-4 py-2.5">
+                    <Badge variant={row.proto === "UDP" ? "amber" : "blue"}>{row.proto}</Badge>
+                  </td>
+                  <td className="px-4 py-2.5 font-medium">{row.service}</td>
+                  <td className="px-4 py-2.5 text-slate-600 dark:text-slate-300">{row.role}</td>
+                  <td className="px-4 py-2.5">
+                    {row.active ? (
+                      <Badge variant={row.required ? "green" : "blue"}>
+                        {row.required ? "Obrigatória" : "Opcional (Ativa)"}
+                      </Badge>
+                    ) : (
+                      <Badge variant="slate">Opcional (Inativa)</Badge>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Router / Firewall Tabs */}
+        <div className="space-y-3">
+          <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800">
+            {[
+              { id: "generic", label: "Qualquer Roteador / Firewall (pfSense, UniFi, FortiGate...)" },
+              { id: "mikrotik", label: "MikroTik (RouterOS)" },
+              { id: "linux", label: "Linux (UFW) & VPS / Cloud" },
+            ].map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setFwTab(t.id as FirewallTab)}
+                className={`px-3.5 py-2 text-xs font-medium border-b-2 transition-colors ${
+                  fwTab === t.id
+                    ? "border-blue-600 text-blue-600 dark:text-blue-400"
+                    : "border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          {fwTab === "generic" && (
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/70 p-4 text-xs space-y-2.5 text-slate-700 dark:text-slate-300">
+              <div className="font-semibold text-sm text-slate-900 dark:text-white">
+                Passo a passo em qualquer roteador ou firewall (pfSense, OPNsense, UniFi, FortiGate,
+                Huawei, TP-Link, etc.)
+              </div>
+              <ol className="list-decimal list-inside space-y-1.5">
+                <li>
+                  Abra a aba de <strong>Redirecionamento de Portas / Port Forward / NAT (DNAT)</strong>{" "}
+                  do seu roteador de borda.
+                </li>
+                <li>
+                  Para cada porta listada como ativa na tabela acima, crie uma regra apontando da{" "}
+                  <strong>interface WAN (Internet)</strong> para o{" "}
+                  <strong>IP interno do servidor Traefik Central</strong>, mantendo a{" "}
+                  <strong>mesma porta externa, porta interna e protocolo (TCP ou UDP)</strong>.
+                </li>
+                <li>
+                  Em firewalls com filtro explícito (pfSense, OPNsense, FortiGate), certifique-se de
+                  que a regra de <strong>Firewall WAN → Allow</strong> também foi criada para TCP e
+                  UDP (especialmente <strong>21116/UDP</strong> no RustDesk).
+                </li>
+                <li>
+                  <strong>Acesso da rede interna (LAN):</strong> se os computadores da mesma rede
+                  forem usar o domínio público, ative <strong>NAT Reflection / Hairpin NAT</strong>{" "}
+                  no roteador ou crie um apontamento DNS interno para o IP do Traefik Central.
+                </li>
+                <li>
+                  <strong>DNS / Cloudflare:</strong> mantenha os subdomínios de serviços TCP/UDP com
+                  o proxy da Cloudflare <strong>desativado (nuvem cinza / Somente DNS)</strong>.
+                </li>
+              </ol>
+            </div>
+          )}
+
+          {fwTab === "mikrotik" && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs text-slate-500">
+                <span className="inline-flex items-center gap-1.5">
+                  <Terminal className="h-3.5 w-3.5 text-blue-600" />
+                  Comandos prontos para colar no Terminal / New Terminal do MikroTik
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleCopy("mikrotik", mikrotikScript)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-xs font-medium hover:border-blue-500"
+                >
+                  {copiedId === "mikrotik" ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-500" /> Copiado
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" /> Copiar comandos
+                    </>
+                  )}
+                </button>
+              </div>
+              <pre className="rounded-xl bg-slate-950 text-slate-100 p-4 text-xs font-mono overflow-x-auto whitespace-pre">
+                {mikrotikScript}
+              </pre>
+            </div>
+          )}
+
+          {fwTab === "linux" && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between text-xs text-slate-500">
+                <span className="inline-flex items-center gap-1.5">
+                  <Terminal className="h-3.5 w-3.5 text-blue-600" />
+                  Comandos UFW no host do Traefik Central + dica para Cloud/VPS
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleCopy("ufw", linuxUfwScript)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-xs font-medium hover:border-blue-500"
+                >
+                  {copiedId === "ufw" ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-500" /> Copiado
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" /> Copiar comandos
+                    </>
+                  )}
+                </button>
+              </div>
+              <pre className="rounded-xl bg-slate-950 text-slate-100 p-4 text-xs font-mono overflow-x-auto whitespace-pre">
+                {linuxUfwScript}
+              </pre>
+              <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 p-3 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
+                <ShieldAlert className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <span>
+                  Se este Traefik Central estiver em uma <strong>VPS / Cloud</strong> (AWS, Oracle
+                  Cloud, Hetzner, DigitalOcean, Contabo, etc.), libere as mesmas portas TCP e UDP
+                  também no <strong>Security Group / Firewall externo</strong> do provedor.
+                </span>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* RustDesk Client & P2P Tips */}
+        {guideService === "rustdesk" && (
+          <div className="rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/50 dark:bg-blue-950/25 p-4 space-y-2.5 text-xs">
+            <div className="font-semibold text-sm text-blue-900 dark:text-blue-200">
+              Configuração no Cliente RustDesk & Dica de P2P atrás de Proxy
+            </div>
+            <ol className="list-decimal list-inside space-y-1.5 text-slate-700 dark:text-slate-300">
+              <li>
+                No servidor RustDesk (<strong>{rdTargetIp}</strong>), obtenha a chave pública{" "}
+                <code className="font-mono">id_ed25519.pub</code> com o comando:
+                <div className="mt-1.5 flex items-center gap-2">
+                  <code className="flex-1 rounded-lg bg-slate-950 text-slate-100 px-3 py-2 font-mono overflow-x-auto">
+                    {keyCmd}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopy("rdkey", keyCmd)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-medium hover:border-blue-500 shrink-0"
+                  >
+                    {copiedId === "rdkey" ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                </div>
+              </li>
+              <li>
+                No app RustDesk de cada computador (<strong>Configurações → Rede</strong>), preencha{" "}
+                <strong>Servidor ID</strong> e <strong>Servidor Relay</strong> com o seu domínio
+                (com proxy Cloudflare desligado) e cole a chave em <strong>Key</strong>.
+              </li>
+              <li>
+                <strong>Se o cliente ficar online (verde) mas travar ao abrir a tela:</strong> como o
+                tráfego UDP passa pelo Traefik Central, defina{" "}
+                <code className="font-mono">ALWAYS_USE_RELAY=Y</code> no serviço{" "}
+                <code className="font-mono">hbbs</code> do servidor RustDesk (<strong>{rdTargetIp}</strong>)
+                para forçar o relay via <code className="font-mono">21117/TCP</code>.
+              </li>
+            </ol>
+          </div>
+        )}
       </div>
     </div>
   );
