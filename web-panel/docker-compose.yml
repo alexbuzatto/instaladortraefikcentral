@@ -1,0 +1,20 @@
+version: "3.8"
+
+services:
+
+## --------------------------- PANEL --------------------------- ##
+
+  traefik-panel:
+    build: .
+    image: ghcr.io/alexbuzatto/traefik-central-panel:v1.0.0
+    ports:
+      - "8000:8000"
+    environment:
+      - TZ=America/Sao_Paulo
+      - TRAEFIK_DIR=/data/traefik-central
+      - PANEL_DATA_DIR=/data/panel
+      - PANEL_COOKIE_SECURE=false
+    volumes:
+      - ./dev-traefik:/data/traefik-central
+      - ./dev-panel:/data/panel
+    restart: unless-stopped

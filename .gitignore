@@ -1,0 +1,13 @@
+web-panel/backend/.venv/
+web-panel/backend/__pycache__/
+web-panel/backend/**/__pycache__/
+web-panel/backend/.pytest_cache/
+web-panel/frontend/node_modules/
+web-panel/frontend/dist/
+web-panel/dev-traefik/
+web-panel/dev-panel/
+*.pyc
+*.db
+*.db-wal
+*.db-shm
+.jwt_secret

@@ -378,6 +378,599 @@ gerenciar_go2rtc() {
 }
 
 # ============================================================================
+# RUSTDESK (HBBS + HBBR)
+# ============================================================================
+coletar_detalhes_rustdesk() {
+    RUSTDESK_ENABLED=1
+    RUSTDESK_IP="${RUSTDESK_IP:-}"
+    RUSTDESK_WEB_PORTS="${RUSTDESK_WEB_PORTS:-0}"
+    RUSTDESK_ALREADY_CONFIGURED="${RUSTDESK_ALREADY_CONFIGURED:-0}"
+    CURRENT_RUSTDESK_WEB_PORTS="${CURRENT_RUSTDESK_WEB_PORTS:-0}"
+
+    while true; do
+        local PROMPT_DEFAULT="${RUSTDESK_IP:-ex: 192.168.25.230}"
+        read -p "  IP do servidor RustDesk [${PROMPT_DEFAULT}]: " INPUT_RUSTDESK_IP < /dev/tty
+        local CANDIDATE_IP="${INPUT_RUSTDESK_IP:-$RUSTDESK_IP}"
+        if [[ "$CANDIDATE_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            RUSTDESK_IP="$CANDIDATE_IP"
+            break
+        fi
+        erro "IP inválido."
+    done
+
+    local WEB_PROMPT="s/N"
+    [ "$RUSTDESK_WEB_PORTS" = "1" ] && WEB_PROMPT="S/n"
+    read -p "  Incluir portas Web Client (21118/21119 TCP)? (${WEB_PROMPT}): " ENABLE_WEB_PORTS < /dev/tty
+    if [ -z "$ENABLE_WEB_PORTS" ]; then
+        :
+    elif [[ "$ENABLE_WEB_PORTS" =~ ^[Ss]$ ]]; then
+        RUSTDESK_WEB_PORTS=1
+    else
+        RUSTDESK_WEB_PORTS=0
+    fi
+
+    if [ "$RUSTDESK_ALREADY_CONFIGURED" != "1" ]; then
+        for PORT in 21115 21116 21117; do
+            if ss -tln 2>/dev/null | grep -q ":${PORT} "; then
+                erro "A porta ${PORT}/TCP já está em uso neste servidor."
+                return 1
+            fi
+        done
+        if ss -uln 2>/dev/null | grep -q ":21116 "; then
+            erro "A porta 21116/UDP já está em uso neste servidor."
+            return 1
+        fi
+    fi
+
+    if [ "$RUSTDESK_WEB_PORTS" = "1" ] && [ "$CURRENT_RUSTDESK_WEB_PORTS" != "1" ]; then
+        for PORT in 21118 21119; do
+            if ss -tln 2>/dev/null | grep -q ":${PORT} "; then
+                erro "A porta ${PORT}/TCP já está em uso neste servidor."
+                return 1
+            fi
+        done
+    fi
+
+    local PORTS_DESC="21115/TCP, 21116/TCP+UDP, 21117/TCP"
+    [ "$RUSTDESK_WEB_PORTS" = "1" ] && PORTS_DESC="${PORTS_DESC}, 21118/TCP, 21119/TCP"
+    ok "RustDesk: ${PORTS_DESC} → ${RUSTDESK_IP}"
+}
+
+escrever_rustdesk_yml() {
+    local BASE_DIR="${1:-/root/traefik-central}"
+    local WEB_ROUTERS=""
+    local WEB_SERVICES=""
+
+    if [ "${RUSTDESK_WEB_PORTS:-0}" = "1" ]; then
+        WEB_ROUTERS=$(cat <<EOF
+    rustdesk-21118:
+      entryPoints: [rustdesk-21118]
+      rule: "HostSNI(\`*\`)"
+      service: rustdesk-21118
+    rustdesk-21119:
+      entryPoints: [rustdesk-21119]
+      rule: "HostSNI(\`*\`)"
+      service: rustdesk-21119
+EOF
+)
+        WEB_SERVICES=$(cat <<EOF
+    rustdesk-21118:
+      loadBalancer:
+        servers:
+          - address: "${RUSTDESK_IP}:21118"
+    rustdesk-21119:
+      loadBalancer:
+        servers:
+          - address: "${RUSTDESK_IP}:21119"
+EOF
+)
+    fi
+
+    cat > "$BASE_DIR/dynamic-config/rustdesk.yml" <<EOF
+# ============================================================================
+# RUSTDESK (HBBS + HBBR)
+# ============================================================================
+# Destino configurado: ${RUSTDESK_IP}
+# Web Client (21118/21119): ${RUSTDESK_WEB_PORTS}
+# ============================================================================
+
+tcp:
+  routers:
+    rustdesk-21115:
+      entryPoints: [rustdesk-21115]
+      rule: "HostSNI(\`*\`)"
+      service: rustdesk-21115
+    rustdesk-21116-tcp:
+      entryPoints: [rustdesk-21116-tcp]
+      rule: "HostSNI(\`*\`)"
+      service: rustdesk-21116-tcp
+    rustdesk-21117:
+      entryPoints: [rustdesk-21117]
+      rule: "HostSNI(\`*\`)"
+      service: rustdesk-21117
+${WEB_ROUTERS}
+  services:
+    rustdesk-21115:
+      loadBalancer:
+        servers:
+          - address: "${RUSTDESK_IP}:21115"
+    rustdesk-21116-tcp:
+      loadBalancer:
+        servers:
+          - address: "${RUSTDESK_IP}:21116"
+    rustdesk-21117:
+      loadBalancer:
+        servers:
+          - address: "${RUSTDESK_IP}:21117"
+${WEB_SERVICES}
+
+udp:
+  routers:
+    rustdesk-21116-udp:
+      entryPoints: [rustdesk-21116-udp]
+      service: rustdesk-21116-udp
+  services:
+    rustdesk-21116-udp:
+      loadBalancer:
+        servers:
+          - address: "${RUSTDESK_IP}:21116"
+EOF
+}
+
+atualizar_compose_rustdesk() {
+    local COMPOSE_FILE="$1"
+    local ENABLED="${2:-0}"
+    local WEB_PORTS="${3:-0}"
+
+    python3 - "$COMPOSE_FILE" "$ENABLED" "$WEB_PORTS" << 'PYRUSTDESK'
+import re
+import sys
+
+compose_file, enabled, web_ports = sys.argv[1:4]
+
+with open(compose_file, "r", encoding="utf-8") as f:
+    content = f.read()
+
+content = re.sub(
+    r"[ \t]*# BEGIN RUSTDESK ENTRYPOINTS.*?# END RUSTDESK ENTRYPOINTS[ \t]*\n?",
+    "",
+    content,
+    flags=re.DOTALL,
+)
+content = re.sub(
+    r"[ \t]*# BEGIN RUSTDESK PORTS.*?# END RUSTDESK PORTS[ \t]*\n?",
+    "",
+    content,
+    flags=re.DOTALL,
+)
+content = re.sub(
+    r'^[ \t]*-[ \t]*"--entrypoints\.rustdesk-[^"]*"[ \t]*\n',
+    "",
+    content,
+    flags=re.MULTILINE,
+)
+
+if enabled == "1":
+    entry_anchor = '      - "--entrypoints.dashboard.address=:8080"\n'
+    if entry_anchor not in content:
+        raise SystemExit("Anchor de entrypoint não encontrado no docker-compose.yml")
+
+    entry_lines = [
+        "      # BEGIN RUSTDESK ENTRYPOINTS\n",
+        '      - "--entrypoints.rustdesk-21115.address=:21115/tcp"\n',
+        '      - "--entrypoints.rustdesk-21116-tcp.address=:21116/tcp"\n',
+        '      - "--entrypoints.rustdesk-21116-udp.address=:21116/udp"\n',
+        '      - "--entrypoints.rustdesk-21117.address=:21117/tcp"\n',
+    ]
+    if web_ports == "1":
+        entry_lines.extend([
+            '      - "--entrypoints.rustdesk-21118.address=:21118/tcp"\n',
+            '      - "--entrypoints.rustdesk-21119.address=:21119/tcp"\n',
+        ])
+    entry_lines.append("      # END RUSTDESK ENTRYPOINTS\n")
+    content = content.replace(entry_anchor, entry_anchor + "".join(entry_lines), 1)
+
+    port_anchor = (
+        "      - target: 8080\n"
+        "        published: 8080\n"
+        "        mode: host\n"
+    )
+    if port_anchor not in content:
+        raise SystemExit("Anchor de porta não encontrado no docker-compose.yml")
+
+    port_defs = [
+        (21115, "tcp"),
+        (21116, "tcp"),
+        (21116, "udp"),
+        (21117, "tcp"),
+    ]
+    if web_ports == "1":
+        port_defs.extend([(21118, "tcp"), (21119, "tcp")])
+
+    port_lines = ["      # BEGIN RUSTDESK PORTS\n"]
+    for port, proto in port_defs:
+        port_lines.extend([
+            f"      - target: {port}\n",
+            f"        published: {port}\n",
+            f"        protocol: {proto}\n",
+            "        mode: host\n",
+        ])
+    port_lines.append("      # END RUSTDESK PORTS\n")
+    content = content.replace(port_anchor, port_anchor + "".join(port_lines), 1)
+
+content = re.sub(r"\n{3,}", "\n\n", content)
+
+with open(compose_file, "w", encoding="utf-8") as f:
+    f.write(content)
+PYRUSTDESK
+}
+
+configurar_rustdesk_existente() {
+    header "🖥️ CONFIGURAR RUSTDESK (HBBS + HBBR)"
+    local BASE_DIR="/root/traefik-central"
+    local COMPOSE_FILE="$BASE_DIR/docker-compose.yml"
+    local RUSTDESK_FILE="$BASE_DIR/dynamic-config/rustdesk.yml"
+
+    [ ! -f "$COMPOSE_FILE" ] && { erro "docker-compose.yml não encontrado em $BASE_DIR"; return; }
+
+    RUSTDESK_ENABLED=1
+    RUSTDESK_ALREADY_CONFIGURED=0
+    CURRENT_RUSTDESK_WEB_PORTS=0
+    RUSTDESK_WEB_PORTS=0
+    RUSTDESK_IP=""
+
+    if [ -f "$RUSTDESK_FILE" ]; then
+        RUSTDESK_ALREADY_CONFIGURED=1
+        RUSTDESK_IP=$(grep -oP '(?<=address: ")[0-9.]+' "$RUSTDESK_FILE" 2>/dev/null | head -1 || echo "")
+        if grep -q "rustdesk-21118:" "$RUSTDESK_FILE" 2>/dev/null; then
+            CURRENT_RUSTDESK_WEB_PORTS=1
+            RUSTDESK_WEB_PORTS=1
+        fi
+        info "Configuração atual detectada:"
+        info "  Destino: ${RUSTDESK_IP:-?}"
+        info "  Web Client (21118/21119): $([ "$CURRENT_RUSTDESK_WEB_PORTS" = "1" ] && echo "habilitado" || echo "desabilitado")"
+        echo
+    fi
+
+    coletar_detalhes_rustdesk || return
+
+    local COMPOSE_BACKUP="${COMPOSE_FILE}.bak.$(date +%Y%m%d_%H%M%S)"
+    local RUSTDESK_BACKUP=""
+    cp "$COMPOSE_FILE" "$COMPOSE_BACKUP"
+    [ -f "$RUSTDESK_FILE" ] && { RUSTDESK_BACKUP="${RUSTDESK_FILE}.bak.$(date +%Y%m%d_%H%M%S)"; cp "$RUSTDESK_FILE" "$RUSTDESK_BACKUP"; }
+    limpar_backups
+
+    atualizar_compose_rustdesk "$COMPOSE_FILE" "1" "$RUSTDESK_WEB_PORTS"
+    escrever_rustdesk_yml "$BASE_DIR"
+    ok "rustdesk.yml"
+
+    aplicar_stack_com_rollback "$COMPOSE_FILE" "$COMPOSE_BACKUP" "$RUSTDESK_FILE" "$RUSTDESK_BACKUP" "aplicar a configuração do RustDesk" || return
+
+    for PORT in 21115 21116 21117; do
+        ss -tlnp | grep -q ":${PORT} " && ok "Porta ${PORT}/TCP: ok" || warn "Porta ${PORT}/TCP: aguarde"
+    done
+    ss -ulnp | grep -q ":21116 " && ok "Porta 21116/UDP: ok" || warn "Porta 21116/UDP: aguarde"
+    if [ "$RUSTDESK_WEB_PORTS" = "1" ]; then
+        for PORT in 21118 21119; do
+            ss -tlnp | grep -q ":${PORT} " && ok "Porta ${PORT}/TCP: ok" || warn "Porta ${PORT}/TCP: aguarde"
+        done
+    fi
+
+    echo
+    info "MikroTik: encaminhe 21115-21117/TCP e 21116/UDP para o IP deste Traefik Central."
+    [ "$RUSTDESK_WEB_PORTS" = "1" ] && info "MikroTik (Web Client): encaminhe também 21118-21119/TCP."
+    info "Dica: se o cliente ficar online mas falhar ao abrir a tela (P2P), defina ALWAYS_USE_RELAY=Y no hbbs."
+    verificar_logs_recentes 15
+}
+
+remover_rustdesk_existente() {
+    header "🗑️ REMOVER RUSTDESK (HBBS + HBBR)"
+    local BASE_DIR="/root/traefik-central"
+    local COMPOSE_FILE="$BASE_DIR/docker-compose.yml"
+    local RUSTDESK_FILE="$BASE_DIR/dynamic-config/rustdesk.yml"
+
+    [ ! -f "$COMPOSE_FILE" ] && { erro "docker-compose.yml não encontrado em $BASE_DIR"; return; }
+    [ ! -f "$RUSTDESK_FILE" ] && { warn "rustdesk.yml não encontrado."; return; }
+
+    info "Destino atual: $(grep -oP '(?<=address: ")[0-9.]+' "$RUSTDESK_FILE" 2>/dev/null | head -1 || echo "?")"
+    read -p "  Remover configuração do RustDesk? (s/N): " CONF < /dev/tty
+    [[ "$CONF" =~ ^[Ss]$ ]] || { warn "Cancelado."; return; }
+
+    local COMPOSE_BACKUP="${COMPOSE_FILE}.bak.$(date +%Y%m%d_%H%M%S)"
+    local RUSTDESK_BACKUP="${RUSTDESK_FILE}.bak.$(date +%Y%m%d_%H%M%S)"
+    cp "$COMPOSE_FILE" "$COMPOSE_BACKUP"
+    cp "$RUSTDESK_FILE" "$RUSTDESK_BACKUP"
+    limpar_backups
+
+    atualizar_compose_rustdesk "$COMPOSE_FILE" "0" "0"
+    rm -f "$RUSTDESK_FILE"
+
+    aplicar_stack_com_rollback "$COMPOSE_FILE" "$COMPOSE_BACKUP" "$RUSTDESK_FILE" "$RUSTDESK_BACKUP" "remover a configuração do RustDesk" || return
+    ok "Configuração do RustDesk removida."
+    verificar_logs_recentes 15
+}
+
+gerenciar_rustdesk() {
+    header "🖥️ GERENCIAR RUSTDESK (HBBS + HBBR)"
+    local RUSTDESK_FILE="/root/traefik-central/dynamic-config/rustdesk.yml"
+
+    if [ -f "$RUSTDESK_FILE" ]; then
+        info "RustDesk já configurado neste Central."
+        echo -e "  ${CYAN}1)${NC} Atualizar configuração"
+        echo -e "  ${CYAN}2)${NC} Remover configuração"
+        echo -e "  ${CYAN}0)${NC} Voltar\n"
+        read -p "Escolha: " OP_RUSTDESK < /dev/tty
+        case "$OP_RUSTDESK" in
+            1) configurar_rustdesk_existente ;;
+            2) remover_rustdesk_existente ;;
+            0) return ;;
+            *) erro "Inválido." ;;
+        esac
+    else
+        info "RustDesk ainda não está configurado neste Central."
+        echo -e "  ${CYAN}1)${NC} Configurar agora"
+        echo -e "  ${CYAN}0)${NC} Voltar\n"
+        read -p "Escolha: " OP_RUSTDESK < /dev/tty
+        case "$OP_RUSTDESK" in
+            1) configurar_rustdesk_existente ;;
+            0) return ;;
+            *) erro "Inválido." ;;
+        esac
+    fi
+}
+
+# ============================================================================
+# PAINEL WEB (TRAEFIK CENTRAL WEB PANEL)
+# ============================================================================
+construir_imagem_painel_web() {
+    local BRANCH="${1:-main}"
+    local REPO_TAR="https://github.com/alexbuzatto/instaladortraefikcentral/archive/refs/heads/${BRANCH}.tar.gz"
+    local BUILD_TMP
+    BUILD_TMP=$(mktemp -d)
+
+    step "Baixando código-fonte do GitHub (${BRANCH})..."
+    if ! curl -fsSL "$REPO_TAR" | tar -xz -C "$BUILD_TMP"; then
+        rm -rf "$BUILD_TMP"
+        erro "Falha ao baixar o repositório do GitHub."
+        return 1
+    fi
+
+    local SRC_DIR="$BUILD_TMP/instaladortraefikcentral-${BRANCH}"
+    if [ ! -f "$SRC_DIR/web-panel/Dockerfile" ]; then
+        rm -rf "$BUILD_TMP"
+        erro "Pasta web-panel/Dockerfile não encontrada no repositório."
+        return 1
+    fi
+
+    step "Construindo imagem Docker local (traefik-central-panel:local)..."
+    if ! docker build -t traefik-central-panel:local "$SRC_DIR/web-panel"; then
+        rm -rf "$BUILD_TMP"
+        erro "Falha ao construir a imagem Docker do Painel Web."
+        return 1
+    fi
+
+    rm -rf "$BUILD_TMP"
+    ok "Imagem traefik-central-panel:local construída!"
+}
+
+coletar_detalhes_painel_web() {
+    PANEL_IMAGE="traefik-central-panel:local"
+    local EXISTING_STACK="/root/traefik-central/panel-stack.yml"
+
+    PANEL_DOMAIN=""
+    if [ -f "$EXISTING_STACK" ]; then
+        PANEL_DOMAIN=$(grep -oP '(?<=Host\(`)([^`]+)(?=`\))' "$EXISTING_STACK" 2>/dev/null | head -1 || echo "")
+    fi
+
+    while true; do
+        local PROMPT_DOM="${PANEL_DOMAIN:-ex: paineltraefik.riquest.com.br}"
+        read -p "  Domínio HTTPS do Painel Web [${PROMPT_DOM}]: " INPUT_PANEL_DOMAIN < /dev/tty
+        local CAND_DOM="${INPUT_PANEL_DOMAIN:-$PANEL_DOMAIN}"
+        CAND_DOM=$(echo "$CAND_DOM" | tr -d ' ' | tr '[:upper:]' '[:lower:]')
+        if [[ "$CAND_DOM" =~ \. ]]; then
+            PANEL_DOMAIN="$CAND_DOM"
+            break
+        fi
+        erro "Domínio inválido."
+    done
+
+    PANEL_ADMIN_USER=""
+    PANEL_ADMIN_EMAIL=""
+    PANEL_ADMIN_PASSWORD=""
+
+    local HAS_VOLUME=0
+    docker volume inspect traefik-panel-data >/dev/null 2>&1 && HAS_VOLUME=1
+
+    local SEED_DEFAULT="S/n"
+    [ "$HAS_VOLUME" -eq 1 ] && SEED_DEFAULT="s/N"
+    read -p "  Configurar usuário Master (Super Admin) inicial via env? (${SEED_DEFAULT}): " SEED_OPT < /dev/tty
+
+    local DO_SEED=0
+    if [ -z "$SEED_OPT" ]; then
+        [ "$HAS_VOLUME" -eq 0 ] && DO_SEED=1
+    elif [[ "$SEED_OPT" =~ ^[Ss]$ ]]; then
+        DO_SEED=1
+    fi
+
+    if [ "$DO_SEED" -eq 1 ]; then
+        read -p "  Usuário Master [admin]: " PANEL_ADMIN_USER < /dev/tty
+        PANEL_ADMIN_USER="${PANEL_ADMIN_USER:-admin}"
+        read -p "  E-mail do Master (opcional): " PANEL_ADMIN_EMAIL < /dev/tty
+        while true; do
+            read -s -p "  Senha do Master (mín. 6 caracteres): " PANEL_ADMIN_PASSWORD < /dev/tty; echo
+            read -s -p "  Confirme a senha: " PANEL_ADMIN_PASS_CONF < /dev/tty; echo
+            if [ "$PANEL_ADMIN_PASSWORD" = "$PANEL_ADMIN_PASS_CONF" ] && [ "${#PANEL_ADMIN_PASSWORD}" -ge 6 ]; then
+                break
+            fi
+            erro "Senhas não conferem ou têm menos de 6 caracteres."
+        done
+    fi
+
+    ok "Painel Web: https://${PANEL_DOMAIN} (${PANEL_IMAGE})"
+}
+
+escrever_panel_stack_yml() {
+    local BASE_DIR="${1:-/root/traefik-central}"
+    local ADMIN_ENV_BLOCK=""
+
+    if [ -n "${PANEL_ADMIN_USER:-}" ] && [ -n "${PANEL_ADMIN_PASSWORD:-}" ]; then
+        ADMIN_ENV_BLOCK=$(cat <<EOF
+      - PANEL_ADMIN_USER=${PANEL_ADMIN_USER}
+      - PANEL_ADMIN_EMAIL=${PANEL_ADMIN_EMAIL:-}
+      - PANEL_ADMIN_PASSWORD=${PANEL_ADMIN_PASSWORD}
+EOF
+)
+    fi
+
+    cat > "$BASE_DIR/panel-stack.yml" <<EOF
+version: "3.8"
+
+services:
+
+## --------------------------- PANEL --------------------------- ##
+
+  traefik-panel:
+    image: ${PANEL_IMAGE}
+
+    networks:
+      - traefik-central-net
+
+    environment:
+      - TZ=America/Sao_Paulo
+      - TRAEFIK_DIR=/data/traefik-central
+      - PANEL_DATA_DIR=/data/panel
+      - TRAEFIK_STACK_NAME=traefik-central
+      - TRAEFIK_SERVICE_NAME=traefik-central_traefik-central
+${ADMIN_ENV_BLOCK}
+
+    volumes:
+      - /root/traefik-central:/data/traefik-central
+      - traefik-panel-data:/data/panel
+      - /var/run/docker.sock:/var/run/docker.sock
+
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+      labels:
+        - traefik.enable=true
+        - traefik.http.routers.traefik-panel.rule=Host(\`${PANEL_DOMAIN}\`)
+        - traefik.http.routers.traefik-panel.entrypoints=websecure
+        - traefik.http.routers.traefik-panel.tls=true
+        - traefik.http.routers.traefik-panel.tls.certresolver=letsencrypt
+        - traefik.http.routers.traefik-panel.service=traefik-panel
+        - traefik.http.services.traefik-panel.loadbalancer.server.port=8000
+        - traefik.http.services.traefik-panel.loadbalancer.passHostHeader=true
+
+## --------------------------- VOLUMES --------------------------- ##
+
+volumes:
+  traefik-panel-data:
+    external: true
+    name: traefik-panel-data
+
+## --------------------------- NETWORKS --------------------------- ##
+
+networks:
+  traefik-central-net:
+    external: true
+    name: traefik-central-net
+EOF
+}
+
+instalar_ou_atualizar_painel_web() {
+    header "🌐 INSTALAR / CONFIGURAR PAINEL WEB"
+    local BASE_DIR="/root/traefik-central"
+    [ ! -f "$BASE_DIR/docker-compose.yml" ] && { erro "Instale o Traefik Central primeiro (opção 1)."; return 1; }
+
+    coletar_detalhes_painel_web || return 1
+
+    step "Preparando rede e volume..."
+    docker network create --driver overlay --attachable traefik-central-net 2>/dev/null && ok "Rede criada" || info "Rede traefik-central-net já existe"
+    docker volume create traefik-panel-data 2>/dev/null && ok "Volume criado" || info "Volume traefik-panel-data já existe"
+
+    escrever_panel_stack_yml "$BASE_DIR"
+    ok "panel-stack.yml gerado em $BASE_DIR/panel-stack.yml"
+
+    construir_imagem_painel_web || return 1
+
+    step "Fazendo deploy do Painel Web..."
+    if ! docker stack deploy --resolve-image never -c "$BASE_DIR/panel-stack.yml" traefik-central-panel; then
+        erro "Falha no deploy da stack traefik-central-panel."
+        return 1
+    fi
+    docker service update --force --no-resolve-image traefik-central-panel_traefik-panel >/dev/null 2>&1 || true
+
+    for i in $(seq 1 20); do
+        REPLICAS=$(docker service ls --filter "name=traefik-central-panel_traefik-panel" --format "{{.Replicas}}" 2>/dev/null | head -1)
+        if [ "$REPLICAS" = "1/1" ]; then
+            ok "Painel Web ativo (1/1)!"
+            ok "Acesse: https://${PANEL_DOMAIN}"
+            info "Certifique-se de que o DNS de ${PANEL_DOMAIN} aponta para este Traefik Central."
+            return 0
+        fi
+        sleep 1
+    done
+    warn "Serviço ainda iniciando. Verifique com: docker service logs traefik-central-panel_traefik-panel"
+}
+
+atualizar_imagem_painel_web() {
+    header "🔄 ATUALIZAR PAINEL WEB (DO GITHUB)"
+    local STACK_FILE="/root/traefik-central/panel-stack.yml"
+    if [ ! -f "$STACK_FILE" ]; then
+        warn "panel-stack.yml não encontrado. Use a opção 1 para instalar."
+        return
+    fi
+
+    construir_imagem_painel_web || return 1
+    sed -i 's|^\(\s*image:\s*\).*|\1traefik-central-panel:local|' "$STACK_FILE"
+
+    step "Atualizando serviço..."
+    docker stack deploy --resolve-image never -c "$STACK_FILE" traefik-central-panel && \
+        docker service update --force --no-resolve-image traefik-central-panel_traefik-panel && \
+        ok "Painel Web atualizado!" || erro "Falha ao atualizar serviço."
+}
+
+remover_painel_web() {
+    header "🗑️ REMOVER PAINEL WEB"
+    read -p "  Remover a stack traefik-central-panel? (s/N): " CONF < /dev/tty
+    [[ "$CONF" =~ ^[Ss]$ ]] || { warn "Cancelado."; return; }
+    docker stack rm traefik-central-panel 2>/dev/null && ok "Stack removida." || warn "Stack não estava ativa."
+    rm -f /root/traefik-central/panel-stack.yml
+    read -p "  Remover também o volume de usuários/auditoria (traefik-panel-data)? (s/N): " REM_VOL < /dev/tty
+    if [[ "$REM_VOL" =~ ^[Ss]$ ]]; then
+        sleep 5
+        docker volume rm traefik-panel-data 2>/dev/null && ok "Volume removido." || warn "Não foi possível remover o volume agora."
+    else
+        info "Volume traefik-panel-data preservado."
+    fi
+}
+
+gerenciar_painel_web() {
+    header "🌐 GERENCIAR PAINEL WEB"
+    echo -e "  ${CYAN}1)${NC} Instalar / Reconfigurar Painel Web"
+    echo -e "  ${CYAN}2)${NC} Atualizar Painel Web (rebuild do GitHub)"
+    echo -e "  ${CYAN}3)${NC} Ver logs do Painel Web"
+    echo -e "  ${CYAN}4)${NC} Remover Painel Web"
+    echo -e "  ${CYAN}0)${NC} Voltar\n"
+    read -p "Escolha: " OP_PANEL < /dev/tty
+    case "$OP_PANEL" in
+        1) instalar_ou_atualizar_painel_web ;;
+        2) atualizar_imagem_painel_web ;;
+        3) docker service logs --tail 50 traefik-central-panel_traefik-panel 2>/dev/null || warn "Logs indisponíveis." ;;
+        4) remover_painel_web ;;
+        0) return ;;
+        *) erro "Inválido." ;;
+    esac
+}
+
+# ============================================================================
 # VERIFICAR STATUS DE CERTIFICADOS (opção 8)
 # ============================================================================
 verificar_certificados() {
@@ -777,6 +1370,21 @@ coletar_configuracoes() {
     if [[ "$ENABLE_GO2RTC" =~ ^[Ss]$ ]]; then
         coletar_detalhes_go2rtc || true
     fi
+
+    separador
+    echo -e "\n${YELLOW}🖥️ RUSTDESK (HBBS + HBBR)${NC}"
+    echo -e "${WHITE}Opcional: publica portas 21115-21117/TCP e 21116/UDP no Central.${NC}\n"
+
+    RUSTDESK_ENABLED=0
+    RUSTDESK_IP=""
+    RUSTDESK_WEB_PORTS=0
+    RUSTDESK_ALREADY_CONFIGURED=0
+    CURRENT_RUSTDESK_WEB_PORTS=0
+
+    read -p "  Configurar RustDesk (hbbs/hbbr)? (s/N): " ENABLE_RUSTDESK < /dev/tty
+    if [[ "$ENABLE_RUSTDESK" =~ ^[Ss]$ ]]; then
+        coletar_detalhes_rustdesk || true
+    fi
 }
 
 # ============================================================================
@@ -813,6 +1421,63 @@ EOF
 )
     fi
 
+    local RUSTDESK_ENTRYPOINTS=""
+    local RUSTDESK_PORTS=""
+    if [ "${RUSTDESK_ENABLED:-0}" = "1" ]; then
+        local RUSTDESK_WEB_ENTRYPOINTS=""
+        local RUSTDESK_WEB_PORTS_YAML=""
+        if [ "${RUSTDESK_WEB_PORTS:-0}" = "1" ]; then
+            RUSTDESK_WEB_ENTRYPOINTS=$(cat <<EOF
+      - "--entrypoints.rustdesk-21118.address=:21118/tcp"
+      - "--entrypoints.rustdesk-21119.address=:21119/tcp"
+EOF
+)
+            RUSTDESK_WEB_PORTS_YAML=$(cat <<EOF
+      - target: 21118
+        published: 21118
+        protocol: tcp
+        mode: host
+      - target: 21119
+        published: 21119
+        protocol: tcp
+        mode: host
+EOF
+)
+        fi
+        RUSTDESK_ENTRYPOINTS=$(cat <<EOF
+      # BEGIN RUSTDESK ENTRYPOINTS
+      - "--entrypoints.rustdesk-21115.address=:21115/tcp"
+      - "--entrypoints.rustdesk-21116-tcp.address=:21116/tcp"
+      - "--entrypoints.rustdesk-21116-udp.address=:21116/udp"
+      - "--entrypoints.rustdesk-21117.address=:21117/tcp"
+${RUSTDESK_WEB_ENTRYPOINTS}
+      # END RUSTDESK ENTRYPOINTS
+EOF
+)
+        RUSTDESK_PORTS=$(cat <<EOF
+      # BEGIN RUSTDESK PORTS
+      - target: 21115
+        published: 21115
+        protocol: tcp
+        mode: host
+      - target: 21116
+        published: 21116
+        protocol: tcp
+        mode: host
+      - target: 21116
+        published: 21116
+        protocol: udp
+        mode: host
+      - target: 21117
+        published: 21117
+        protocol: tcp
+        mode: host
+${RUSTDESK_WEB_PORTS_YAML}
+      # END RUSTDESK PORTS
+EOF
+)
+    fi
+
     cat > "$BASE_DIR/docker-compose.yml" <<EOF
 version: "3.8"
 services:
@@ -827,6 +1492,7 @@ services:
       - "--entrypoints.websecure.address=:443"
       - "--entrypoints.dashboard.address=:8080"
 ${GO2RTC_ENTRYPOINTS}
+${RUSTDESK_ENTRYPOINTS}
       - "--providers.swarm=true"
       - "--providers.swarm.endpoint=unix:///var/run/docker.sock"
       - "--providers.swarm.exposedbydefault=false"
@@ -855,6 +1521,7 @@ ${GO2RTC_ENTRYPOINTS}
         published: 8080
         mode: host
 ${GO2RTC_PORTS}
+${RUSTDESK_PORTS}
     deploy:
       mode: replicated
       replicas: 1
@@ -926,6 +1593,13 @@ EOF
         ok "go2rtc.yml"
     else
         rm -f "$BASE_DIR/dynamic-config/go2rtc.yml"
+    fi
+
+    if [ "${RUSTDESK_ENABLED:-0}" = "1" ]; then
+        escrever_rustdesk_yml "$BASE_DIR"
+        ok "rustdesk.yml"
+    else
+        rm -f "$BASE_DIR/dynamic-config/rustdesk.yml"
     fi
 
     info "Arquivos em: $BASE_DIR"
@@ -1018,12 +1692,13 @@ if not routers:
     print("Nenhum router encontrado.")
     sys.exit(0)
 
-# 2. Verificar DNS de todos os domínios
+# 2. Verificar DNS de todos os domínios (aceita CNAME)
 bad_domains = {}
 for rname, doms in routers.items():
     bad = []
     for dom in doms:
         try:
+            # Tenta resolver A/AAAA ou CNAME (getaddrinfo resolve CNAME automaticamente)
             socket.getaddrinfo(dom, 80, socket.AF_INET)
         except socket.gaierror:
             bad.append(dom)
@@ -1132,6 +1807,17 @@ verificar_pos_instalacao() {
         ss -tlnp | grep -q ":${GO2RTC_PUBLIC_PORT} " && ok "Porta ${GO2RTC_PUBLIC_PORT}/TCP: ok" || warn "Porta ${GO2RTC_PUBLIC_PORT}/TCP: aguarde"
         ss -ulnp | grep -q ":${GO2RTC_PUBLIC_PORT} " && ok "Porta ${GO2RTC_PUBLIC_PORT}/UDP: ok" || warn "Porta ${GO2RTC_PUBLIC_PORT}/UDP: aguarde"
     fi
+    if [ "${RUSTDESK_ENABLED:-0}" = "1" ]; then
+        for PORT in 21115 21116 21117; do
+            ss -tlnp | grep -q ":${PORT} " && ok "Porta ${PORT}/TCP: ok" || warn "Porta ${PORT}/TCP: aguarde"
+        done
+        ss -ulnp | grep -q ":21116 " && ok "Porta 21116/UDP: ok" || warn "Porta 21116/UDP: aguarde"
+        if [ "${RUSTDESK_WEB_PORTS:-0}" = "1" ]; then
+            for PORT in 21118 21119; do
+                ss -tlnp | grep -q ":${PORT} " && ok "Porta ${PORT}/TCP: ok" || warn "Porta ${PORT}/TCP: aguarde"
+            done
+        fi
+    fi
 }
 
 # ============================================================================
@@ -1149,6 +1835,11 @@ resumo_final() {
     echo -e "  ${WHITE}Use a opção 7 para verificar o status dos certificados.${NC}"
     if [ "${GO2RTC_ENABLED:-0}" = "1" ]; then
         echo -e "  ${WHITE}go2rtc/WebRTC:${NC} porta ${GO2RTC_PUBLIC_PORT}/TCP+UDP → ${GO2RTC_IP}:${GO2RTC_TARGET_PORT}"
+    fi
+    if [ "${RUSTDESK_ENABLED:-0}" = "1" ]; then
+        local RUSTDESK_PORTS_SUMMARY="21115-21117/TCP + 21116/UDP"
+        [ "${RUSTDESK_WEB_PORTS:-0}" = "1" ] && RUSTDESK_PORTS_SUMMARY="21115-21119/TCP + 21116/UDP"
+        echo -e "  ${WHITE}RustDesk:${NC} ${RUSTDESK_PORTS_SUMMARY} → ${RUSTDESK_IP}"
     fi
     separador
     echo -e "\n${BLUE}================================================================${NC}"
@@ -1644,6 +2335,24 @@ listar_servidores() {
     else
         warn "Nenhum servidor configurado."
     fi
+
+    local GO2RTC_FILE="/root/traefik-central/dynamic-config/go2rtc.yml"
+    local RUSTDESK_FILE="/root/traefik-central/dynamic-config/rustdesk.yml"
+    if [ -f "$GO2RTC_FILE" ]; then
+        local GO2RTC_PUB=$(grep -oP '(?<=Porta publicada no Central: )\d+' "$GO2RTC_FILE" 2>/dev/null | head -1 || echo "8555")
+        local GO2RTC_DST=$(grep -oP '(?<=address: ")[^"]+' "$GO2RTC_FILE" 2>/dev/null | head -1 || echo "?")
+        echo -e "  ${GREEN}✔ go2rtc (TCP/UDP)${NC}"
+        info "  Porta ${GO2RTC_PUB}/TCP+UDP → ${GO2RTC_DST}"
+        echo
+    fi
+    if [ -f "$RUSTDESK_FILE" ]; then
+        local RD_IP=$(grep -oP '(?<=address: ")[0-9.]+' "$RUSTDESK_FILE" 2>/dev/null | head -1 || echo "?")
+        local RD_PORTS="21115-21117/TCP + 21116/UDP"
+        grep -q "rustdesk-21118:" "$RUSTDESK_FILE" 2>/dev/null && RD_PORTS="21115-21119/TCP + 21116/UDP"
+        echo -e "  ${GREEN}✔ RustDesk (TCP/UDP)${NC}"
+        info "  Portas ${RD_PORTS} → ${RD_IP}"
+        echo
+    fi
 }
 # ============================================================================
 # MENU GERENCIAR
@@ -1655,6 +2364,7 @@ menu_gerenciar_servidores() {
     echo -e "  ${CYAN}3)${NC} Remover domínio"
     echo -e "  ${CYAN}4)${NC} Remover servidor completo"
     echo -e "  ${CYAN}5)${NC} Configurar go2rtc / WebRTC"
+    echo -e "  ${CYAN}6)${NC} Configurar RustDesk (hbbs/hbbr)"
     echo -e "  ${CYAN}0)${NC} Voltar\n"
     read -p "Escolha: " OPCAO_SERV < /dev/tty
     case "$OPCAO_SERV" in
@@ -1663,6 +2373,7 @@ menu_gerenciar_servidores() {
         3) remover_dominio ;;
         4) criar_script_auxiliar; remover_servidor ;;
         5) gerenciar_go2rtc ;;
+        6) gerenciar_rustdesk ;;
         0) return ;;
         *) erro "Inválido." ;;
     esac
@@ -1834,6 +2545,7 @@ menu_principal() {
     echo -e "  ${CYAN}9)${NC} ${YELLOW}🧹 Limpar backups antigos (manter 5)${NC}"
     echo -e "  ${CYAN}10)${NC} ${CYAN}⚡ Aplicar fila de certificados (1 cert por domínio)${NC}"
     echo -e "  ${CYAN}11)${NC} ${RED}🔍 Listar domínios com DNS inválido${NC}"
+    echo -e "  ${CYAN}12)${NC} ${BLUE}🌐 Gerenciar Painel Web (Instalar / Atualizar / Remover)${NC}"
     echo -e "  ${CYAN}0)${NC} ${WHITE}Sair${NC}\n"
     separador
     read -p "Escolha: " OPCAO_MENU < /dev/tty
@@ -1856,11 +2568,13 @@ listar_dominios_sem_dns() {
     while IFS= read -r line; do
         if [[ "$line" =~ Host\(\`([^\`]+)\`\) ]]; then
             DOM="${BASH_REMATCH[1]}"
-            if ! python3 -c "import socket,sys; socket.getaddrinfo(sys.argv[1], None)" "$DOM" 2>/dev/null; then
+            # Verificar DNS (aceita A/AAAA ou CNAME)
+            TARGET=$(dig +short @8.8.8.8 "$DOM" 2>/dev/null | head -1)
+            if [ -z "$TARGET" ]; then
                 erro "$DOM → sem DNS (NXDOMAIN)"
                 HAS_INVALID=1
             else
-                ok "$DOM → DNS OK"
+                ok "$DOM → DNS OK (IP: $TARGET)"
             fi
         fi
     done < "$SERVERS_FILE"
@@ -1884,7 +2598,9 @@ diagnostico_sistema_rapido() {
     while IFS= read -r line; do
         if [[ "$line" =~ Host\(\`([^\`]+)\`\) ]]; then
             DOM="${BASH_REMATCH[1]}"
-            if ! python3 -c "import socket,sys; socket.getaddrinfo(sys.argv[1], None)" "$DOM" 2>/dev/null; then
+            # Verificar DNS (aceita A/AAAA ou CNAME)
+            TARGET=$(dig +short @8.8.8.8 "$DOM" 2>/dev/null | head -1)
+            if [ -z "$TARGET" ]; then
                 echo "NOK:$DOM"
                 ALL_OK=false
             fi
@@ -1963,6 +2679,11 @@ while true; do
             fazer_deploy
             verificar_pos_instalacao
             resumo_final
+            echo
+            read -p "  Instalar Painel Web (interface gráfica multiusuário)? (S/n): " INSTALL_PANEL < /dev/tty
+            if [[ ! "$INSTALL_PANEL" =~ ^[Nn]$ ]]; then
+                instalar_ou_atualizar_painel_web
+            fi
             ;;
         2)
             diagnostico_sistema
@@ -1980,6 +2701,7 @@ while true; do
         9) limpar_backups; pausar ;;
         10) aplicar_fila_certificados; pausar ;;
         11) listar_dominios_sem_dns; pausar ;;
+        12) gerenciar_painel_web; pausar ;;
         0) echo -e "\n${GREEN}Até mais!${NC}\n"; exit 0 ;;
         *) erro "Inválido."; sleep 2 ;;
     esac

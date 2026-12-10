@@ -14,6 +14,7 @@ INTERNET ──→ MIKROTIK ──→ :80  → redirect HTTPS                  �
                     │           ├── HTTPS → Servidor B (:443)     │
                     │           └── HTTPS → Servidor N (:443)     │
                     │    :8555 → go2rtc/WebRTC (porta padrão)      │
+                    │    :21115-21117/TCP + 21116/UDP → RustDesk  │
                     │    :8080 → Dashboard (BasicAuth)            │
                     └─────────────────────────────────────────────┘
 ```
@@ -35,6 +36,7 @@ INTERNET ──→ MIKROTIK ──→ :80  → redirect HTTPS                  �
 | **80** | Redirect automático HTTP → HTTPS |
 | **443** | TLS Termination + proxy HTTPS para destinos |
 | **8555** | Porta padrão do go2rtc/WebRTC via TCP+UDP dedicado |
+| **21115-21117 / 21116 UDP** | RustDesk (`hbbs` + `hbbr`) via TCP/UDP dedicado (opcional `21118-21119/TCP` para Web Client) |
 | **8080** | Dashboard Traefik com autenticação BasicAuth |
 
 > **Os servidores destino NÃO precisam de alterações.** O Central gerencia todos os certificados.
@@ -62,9 +64,10 @@ curl -sSL https://raw.githubusercontent.com/alexbuzatto/instaladortraefikcentral
 | **2** | Diagnóstico do sistema | RAM, disco, portas, Docker, Swarm |
 | **3** | Verificar Traefik(s) instalados | Lista stacks e serviços Traefik |
 | **4** | Remover Traefik instalado | Remove stack, volumes e configs |
-| **5** | Gerenciar servidores/domínios | Adicionar/remover servidores e configurar `go2rtc` |
+| **5** | Gerenciar servidores/domínios | Adicionar/remover servidores, `go2rtc` e `RustDesk` |
 | **6** | Listar servidores configurados | Mostra IPs, domínios e status dos certs |
 | **7** | 🔐 Verificar certificados SSL | Status de cada certificado via openssl |
+| **12** | 🌐 Gerenciar Painel Web | Instala, atualiza ou remove a interface gráfica multiusuário |
 
 ## Fluxo de Instalação (Opção 1)
 
@@ -87,6 +90,7 @@ curl -sSL https://raw.githubusercontent.com/alexbuzatto/instaladortraefikcentral
 | **Remover domínio** | Remove subdomínio específico |
 | **Remover servidor** | Remove servidor completo e todas as rotas |
 | **Configurar go2rtc / WebRTC** | Habilita, atualiza ou remove a porta dedicada em instalação já existente |
+| **Configurar RustDesk (hbbs/hbbr)** | Habilita, atualiza ou remove o roteamento TCP/UDP dedicado (`21115-21117` + `21116/UDP`, opcional `21118-21119`) |
 
 ### Exemplo de adição
 
@@ -127,6 +131,7 @@ Após **cada alteração** (adicionar/remover servidor ou domínio), o script au
     ├── dashboard.yml                # Roteador do painel (porta 8080)
     ├── go2rtc.yml                   # Roteamento TCP/UDP dedicado (opcional)
     ├── middlewares.yml               # BasicAuth + Redirect /dashboard/
+    ├── rustdesk.yml                 # Roteamento TCP/UDP RustDesk (opcional)
     └── servers.yml                   # Roteadores HTTPS com certResolver
 ```
 
@@ -200,6 +205,58 @@ Se o Traefik Central já estiver rodando, não é necessário reinstalar tudo:
 3. Informe o **IP do go2rtc**, a **porta pública no Central** e a **porta do destino**
 4. O script atualiza o `docker-compose.yml`, gera o `go2rtc.yml` e executa novo `docker stack deploy`
 
+### Estrutura do `rustdesk.yml`
+
+O arquivo só é gerado quando a opção **RustDesk (hbbs/hbbr)** for habilitada durante a instalação ou pelo menu de gerenciamento.
+
+```yaml
+tcp:
+  routers:
+    rustdesk-21115:
+      entryPoints: [rustdesk-21115]
+      rule: "HostSNI(`*`)"
+      service: rustdesk-21115
+    rustdesk-21116-tcp:
+      entryPoints: [rustdesk-21116-tcp]
+      rule: "HostSNI(`*`)"
+      service: rustdesk-21116-tcp
+    rustdesk-21117:
+      entryPoints: [rustdesk-21117]
+      rule: "HostSNI(`*`)"
+      service: rustdesk-21117
+  services:
+    rustdesk-21115:
+      loadBalancer:
+        servers:
+          - address: "192.168.25.230:21115"
+    rustdesk-21116-tcp:
+      loadBalancer:
+        servers:
+          - address: "192.168.25.230:21116"
+    rustdesk-21117:
+      loadBalancer:
+        servers:
+          - address: "192.168.25.230:21117"
+
+udp:
+  routers:
+    rustdesk-21116-udp:
+      entryPoints: [rustdesk-21116-udp]
+      service: rustdesk-21116-udp
+  services:
+    rustdesk-21116-udp:
+      loadBalancer:
+        servers:
+          - address: "192.168.25.230:21116"
+```
+
+### Habilitar RustDesk em um Central já instalado
+
+1. Abra o script e escolha a **opção 5** (**Gerenciar servidores/domínios**)
+2. Escolha a **opção 6** (**Configurar RustDesk (hbbs/hbbr)**)
+3. Informe o **IP do servidor RustDesk** (ex: `192.168.25.230`) e se deseja incluir as portas de Web Client (`21118/21119 TCP`)
+4. O script atualiza o `docker-compose.yml`, gera o `rustdesk.yml` e executa `docker stack deploy` com rollback automático em caso de falha
+
 ## Verificar Certificados (Opção 7)
 
 Verifica via `openssl` todos os domínios configurados:
@@ -237,6 +294,11 @@ O dashboard usa a porta **8080**. Verifique se o Mikrotik/firewall redireciona e
 
 Verifique se a porta dedicada configurada no instalador está liberada no firewall/Mikrotik e se o `go2rtc.yml` aponta para o IP e a porta corretos do destino.
 
+### RustDesk não conecta
+
+- Verifique se o MikroTik e o firewall encaminham `21115/TCP`, `21116/TCP`, **`21116/UDP`** e `21117/TCP` (e `21118-21119/TCP`, se habilitados) para o Traefik Central.
+- Se o cliente ficar online no servidor ID mas falhar ao abrir a tela remota via P2P (porque o UDP passa pelo proxy), defina `ALWAYS_USE_RELAY=Y` no serviço `hbbs` para forçar o tráfego pelo relay `hbbr` (`21117/TCP`).
+
 ## Comandos Úteis
 
 ```bash
@@ -254,6 +316,18 @@ docker service update --force traefik-central_traefik-central
 
 # Remover tudo
 docker stack rm traefik-central
+```
+
+## Painel Web Multiusuário (`web-panel/`)
+
+O repositório inclui o **Traefik Central Web Panel** (FastAPI + React + Tailwind com tema claro/escuro azul e SQLite), que configura diretamente `/root/traefik-central/` mantendo 100% de compatibilidade com o `traefikcentral.sh`.
+
+- **Super Admin (Master):** cadastra usuários, define permissões individuais por servidor (`Visualizar`, `Adicionar domínios`, `Remover domínios`), gerencia servidores destino, `go2rtc`, `RustDesk`, SSL/DNS, logs, diagnóstico e backups.
+- **Usuários comuns:** acessam apenas os servidores liberados para gerenciar seus domínios.
+- **Instalação rápida (ambientes novos ou existentes):** execute o comando abaixo no servidor do Traefik Central e escolha a **opção `12` (`Gerenciar Painel Web`)** (ou aceite a instalação ao final da **opção `1`**). O próprio script baixa o código do GitHub, constrói a imagem local (`traefik-central-panel:local`) e sobe o painel sem precisar de registry externo:
+
+```bash
+curl -sSL https://raw.githubusercontent.com/alexbuzatto/instaladortraefikcentral/main/traefikcentral.sh | bash
 ```
 
 ## Licença
