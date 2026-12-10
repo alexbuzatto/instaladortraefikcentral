@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, RefreshCw, ShieldCheck, Wrench, Zap } from "lucide-react";
+import { AlertTriangle, CheckCircle2, RefreshCw, Search, ShieldCheck, Wrench, Zap } from "lucide-react";
 import { Badge } from "../components/Badge";
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
@@ -15,6 +15,8 @@ export function SslDnsPage() {
   const [sslData, setSslData] = useState<SslStatusResponse | null>(null);
   const [invalidDns, setInvalidDns] = useState<InvalidDnsItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<string>("all");
 
   const [previewDiag, setPreviewDiag] = useState<{
     invalid_by_server: Record<string, string[]>;
@@ -90,9 +92,18 @@ export function SslDnsPage() {
   const statusBadge = (st: SslStatusResponse["items"][number]["status"]) => {
     if (st === "valid") return <Badge variant="green">Válido</Badge>;
     if (st === "expiring_soon") return <Badge variant="amber">Expirando</Badge>;
+    if (st === "expired") return <Badge variant="red">Expirado</Badge>;
     if (st === "pending") return <Badge variant="blue">Pendente</Badge>;
     return <Badge variant="red">Sem DNS</Badge>;
   };
+
+  const filteredSslItems = (sslData?.items || []).filter((item) => {
+    const matchesStatus = statusFilter === "all" || item.status === statusFilter;
+    const q = search.trim().toLowerCase();
+    const matchesQuery =
+      !q || item.domain.toLowerCase().includes(q) || item.server_name.toLowerCase().includes(q);
+    return matchesStatus && matchesQuery;
+  });
 
   return (
     <div className="space-y-6">
@@ -185,45 +196,78 @@ export function SslDnsPage() {
       </div>
 
       {tab === "ssl" && (
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="bg-slate-50 dark:bg-slate-800/60 text-left text-xs uppercase text-slate-500">
-              <tr>
-                <th className="px-5 py-3">Domínio</th>
-                <th className="px-5 py-3">Servidor</th>
-                <th className="px-5 py-3">DNS</th>
-                <th className="px-5 py-3">Status SSL</th>
-                <th className="px-5 py-3">Validade</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-              {!sslData || sslData.items.length === 0 ? (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="relative flex-1 min-w-[220px]">
+              <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="Buscar domínio ou servidor..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 pl-10 pr-4 py-2 text-sm focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3.5 py-2 text-sm"
+            >
+              <option value="all">Todos os status</option>
+              <option value="valid">Válido</option>
+              <option value="expiring_soon">Expirando (&lt;15d)</option>
+              <option value="expired">Expirado</option>
+              <option value="pending">Pendente</option>
+              <option value="no_dns">Sem DNS</option>
+            </select>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-slate-50 dark:bg-slate-800/60 text-left text-xs uppercase text-slate-500">
                 <tr>
-                  <td colSpan={5} className="px-5 py-8 text-center text-slate-500">
-                    Nenhum domínio configurado.
-                  </td>
+                  <th className="px-5 py-3">Domínio</th>
+                  <th className="px-5 py-3">Servidor</th>
+                  <th className="px-5 py-3">DNS</th>
+                  <th className="px-5 py-3">Status SSL</th>
+                  <th className="px-5 py-3">Validade</th>
                 </tr>
-              ) : (
-                sslData.items.map((item) => (
-                  <tr key={`${item.server_name}:${item.domain}`}>
-                    <td className="px-5 py-3 font-mono text-xs">{item.domain}</td>
-                    <td className="px-5 py-3 text-xs font-medium">{item.server_name}</td>
-                    <td className="px-5 py-3">
-                      {item.dns_valid ? (
-                        <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-                      ) : (
-                        <AlertTriangle className="h-4 w-4 text-rose-500" />
-                      )}
-                    </td>
-                    <td className="px-5 py-3">{statusBadge(item.status)}</td>
-                    <td className="px-5 py-3 text-xs text-slate-500">
-                      {item.days_left !== null ? `${item.days_left} dia(s)` : "—"}
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                {filteredSslItems.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-5 py-8 text-center text-slate-500">
+                      Nenhum domínio encontrado.
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                ) : (
+                  filteredSslItems.map((item) => (
+                    <tr key={`${item.server_name}:${item.domain}`}>
+                      <td className="px-5 py-3 font-mono text-xs">{item.domain}</td>
+                      <td className="px-5 py-3 text-xs font-medium">{item.server_name}</td>
+                      <td className="px-5 py-3">
+                        {item.dns_valid ? (
+                          <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                        ) : (
+                          <AlertTriangle className="h-4 w-4 text-rose-500" />
+                        )}
+                      </td>
+                      <td className="px-5 py-3">{statusBadge(item.status)}</td>
+                      <td className="px-5 py-3 text-xs text-slate-500">
+                        {item.days_left !== null
+                          ? item.days_left < 0
+                            ? `Expirado há ${Math.abs(item.days_left)} dia(s)`
+                            : `${item.days_left} dia(s)`
+                          : item.status === "valid"
+                          ? "Emitido"
+                          : "—"}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

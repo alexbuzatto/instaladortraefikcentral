@@ -49,9 +49,10 @@ export interface SslItem {
   domain: string;
   server_name: string;
   dns_valid: boolean;
-  status: "valid" | "expiring_soon" | "pending" | "no_dns";
+  status: "valid" | "expiring_soon" | "expired" | "pending" | "no_dns";
   days_left: number | null;
   not_after: string | null;
+  issuer?: string | null;
 }
 
 export interface SslStatusResponse {
@@ -59,9 +60,11 @@ export interface SslStatusResponse {
     total: number;
     valid: number;
     expiring_soon: number;
+    expired?: number;
     pending: number;
     no_dns: number;
   };
+  acme_certs_count?: number;
   items: SslItem[];
 }
 

@@ -66,8 +66,24 @@ def get_traefik_status() -> dict[str, Any]:
                 break
 
     rc_ps, cid, _ = _run(
-        ["docker", "ps", "-q", "--filter", f"name={settings.TRAEFIK_STACK_NAME}"]
+        [
+            "docker",
+            "ps",
+            "-q",
+            "--filter",
+            f"label=com.docker.swarm.service.name={settings.TRAEFIK_SERVICE_NAME}",
+        ]
     )
+    if rc_ps != 0 or not cid:
+        rc_ps, cid, _ = _run(
+            [
+                "docker",
+                "ps",
+                "-q",
+                "--filter",
+                f"name=^{settings.TRAEFIK_SERVICE_NAME}\\.",
+            ]
+        )
     container_id = cid.splitlines()[0] if rc_ps == 0 and cid else None
 
     return {
@@ -281,21 +297,31 @@ def update_traefik_service_with_rollback(
 def read_acme_json() -> list[dict[str, Any]]:
     """Read certificates from Traefik's acme.json via docker exec or local fallback."""
     raw = ""
+    candidate_paths = (
+        "/etc/traefik/certificates/acme.json",
+        "/etc/traefik/letsencrypt/acme.json",
+        "/letsencrypt/acme.json",
+    )
     if _has_docker():
         status = get_traefik_status()
         cid = status.get("container_id")
         if cid:
-            rc, out, _ = _run(
-                ["docker", "exec", cid, "cat", "/etc/traefik/certificates/acme.json"],
-                timeout=10,
-            )
-            if rc == 0 and out:
-                raw = out
+            for acme_path in candidate_paths:
+                rc, out, _ = _run(
+                    ["docker", "exec", cid, "cat", acme_path],
+                    timeout=10,
+                )
+                if rc == 0 and out.strip():
+                    raw = out
+                    break
 
     if not raw:
-        local_acme = Path(settings.TRAEFIK_DIR) / "certificates" / "acme.json"
-        if local_acme.exists():
-            raw = local_acme.read_text(encoding="utf-8")
+        for rel in ("certificates/acme.json", "letsencrypt/acme.json", "acme.json"):
+            local_acme = Path(settings.TRAEFIK_DIR) / rel
+            if local_acme.exists():
+                raw = local_acme.read_text(encoding="utf-8")
+                if raw.strip():
+                    break
 
     if not raw:
         return []
@@ -305,12 +331,16 @@ def read_acme_json() -> list[dict[str, Any]]:
     except json.JSONDecodeError:
         return []
 
-    for resolver in ("letsencrypt", "letsencryptresolver"):
-        if resolver in parsed and isinstance(parsed[resolver], dict):
-            certs = parsed[resolver].get("Certificates")
-            if isinstance(certs, list):
-                return certs
-    return []
+    if not isinstance(parsed, dict):
+        return []
+
+    certs: list[dict[str, Any]] = []
+    for val in parsed.values():
+        if isinstance(val, dict):
+            resolver_certs = val.get("Certificates")
+            if isinstance(resolver_certs, list):
+                certs.extend(c for c in resolver_certs if isinstance(c, dict))
+    return certs
 
 
 def _read_os_name() -> str:
