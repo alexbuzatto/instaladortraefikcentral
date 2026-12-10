@@ -911,6 +911,7 @@ instalar_ou_atualizar_painel_web() {
         REPLICAS=$(docker service ls --filter "name=traefik-central-panel_traefik-panel" --format "{{.Replicas}}" 2>/dev/null | head -1)
         if [ "$REPLICAS" = "1/1" ]; then
             ok "Painel Web ativo (1/1)!"
+            limpar_imagens_antigas_painel
             ok "Acesse: https://${PANEL_DOMAIN}"
             info "Certifique-se de que o DNS de ${PANEL_DOMAIN} aponta para este Traefik Central."
             return 0
@@ -918,6 +919,14 @@ instalar_ou_atualizar_painel_web() {
         sleep 1
     done
     warn "Serviço ainda iniciando. Verifique com: docker service logs traefik-central-panel_traefik-panel"
+}
+
+limpar_imagens_antigas_painel() {
+    step "Limpando imagens antigas e cache de build do Painel Web..."
+    docker ps -aq --filter "name=traefik-central-panel_traefik-panel" --filter "status=exited" | xargs -r docker rm >/dev/null 2>&1 || true
+    docker image prune -f >/dev/null 2>&1 || true
+    docker builder prune -f >/dev/null 2>&1 || true
+    ok "Limpeza concluída (imagens em uso preservadas)."
 }
 
 atualizar_imagem_painel_web() {
@@ -932,9 +941,18 @@ atualizar_imagem_painel_web() {
     sed -i 's|^\(\s*image:\s*\).*|\1traefik-central-panel:local|' "$STACK_FILE"
 
     step "Atualizando serviço..."
-    docker stack deploy --resolve-image never -c "$STACK_FILE" traefik-central-panel && \
-        docker service update --force --no-resolve-image traefik-central-panel_traefik-panel && \
-        ok "Painel Web atualizado!" || erro "Falha ao atualizar serviço."
+    if docker stack deploy --resolve-image never -c "$STACK_FILE" traefik-central-panel && \
+        docker service update --force --no-resolve-image traefik-central-panel_traefik-panel; then
+        for i in $(seq 1 15); do
+            REPLICAS=$(docker service ls --filter "name=traefik-central-panel_traefik-panel" --format "{{.Replicas}}" 2>/dev/null | head -1)
+            [ "$REPLICAS" = "1/1" ] && break
+            sleep 1
+        done
+        limpar_imagens_antigas_painel
+        ok "Painel Web atualizado!"
+    else
+        erro "Falha ao atualizar serviço."
+    fi
 }
 
 remover_painel_web() {
