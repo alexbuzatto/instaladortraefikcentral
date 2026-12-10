@@ -129,3 +129,86 @@ def test_update_traefik_service_preserves_ingress_8080_and_go2rtc(isolated_env, 
     assert "--entrypoints.rustdesk-21116-udp.address=:21116/udp" in new_args
     assert "--entrypoints.rustdesk-21118.address=:21118/tcp" in new_args
     assert "--entrypoints.rustdesk-21119.address=:21119/tcp" in new_args
+
+
+def test_rustdesk_client_config_and_live_connectivity_probe(isolated_env, monkeypatch):
+    import base64
+    import json
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    # 1) Verify official RustDesk reversed unpadded base64 config string
+    s = tcp_udp_manager.generate_rustdesk_config_string(
+        host="rustdesk.riquest.com.br",
+        relay="rustdeskhbbr.riquest.com.br",
+        key="PubKeySample123=",
+    )
+    assert s
+    padded = s[::-1]
+    padded += "=" * (-len(padded) % 4)
+    decoded = json.loads(base64.b64decode(padded).decode("utf-8"))
+    assert decoded == {
+        "host": "rustdesk.riquest.com.br",
+        "relay": "rustdeskhbbr.riquest.com.br",
+        "key": "PubKeySample123=",
+        "api": "",
+    }
+
+    # 2) Mock network probes and test API endpoints
+    monkeypatch.setattr(
+        tcp_udp_manager,
+        "_probe_tcp",
+        lambda host, port, timeout=2.5: {"port": port, "protocol": "tcp", "ok": True, "error": None},
+    )
+    monkeypatch.setattr(
+        tcp_udp_manager,
+        "_probe_rustdesk_udp",
+        lambda host, port=21116, timeout=2.5: {
+            "port": port,
+            "protocol": "udp",
+            "ok": True,
+            "reply_hex": "3a021001",
+            "error": None,
+        },
+    )
+
+    with TestClient(app) as client:
+        setup_res = client.post(
+            "/api/auth/setup",
+            json={"username": "master", "full_name": "Master", "password": "MasterPassword123"},
+        )
+        hdr = {"Authorization": f"Bearer {setup_res.json()['token']}"}
+
+        put_cfg = client.put(
+            "/api/services/rustdesk/client-config",
+            headers=hdr,
+            json={
+                "public_domain": "rustdesk.riquest.com.br",
+                "relay_domain": "rustdeskhbbr.riquest.com.br",
+                "public_key": "PubKeySample123=",
+            },
+        )
+        assert put_cfg.status_code == 200
+        assert put_cfg.json()["config_string"] == s
+        assert f'rustdesk.exe --config "{s}"' == put_cfg.json()["cli_command"]
+
+        net_res = client.get("/api/services/network", headers=hdr)
+        assert net_res.status_code == 200
+        assert net_res.json()["rustdesk_client"]["public_domain"] == "rustdesk.riquest.com.br"
+
+        probe_res = client.post(
+            "/api/services/rustdesk/test",
+            headers=hdr,
+            json={
+                "ip": "192.168.25.230",
+                "public_domain": "rustdesk.riquest.com.br",
+                "web_ports": True,
+            },
+        )
+        assert probe_res.status_code == 200
+        body = probe_res.json()
+        assert body["dns"]["valid"] is True
+        assert len(body["internal"]) == 6
+        assert len(body["external"]) == 6
+        assert all(p["ok"] for p in body["internal"])
+        assert all(p["ok"] for p in body["external"])

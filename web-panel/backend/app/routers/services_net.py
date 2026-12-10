@@ -5,7 +5,13 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import User
-from app.schemas import Go2RtcRequest, RustDeskRequest
+from app.schemas import (
+    Go2RtcRequest,
+    Go2RtcTestRequest,
+    RustDeskClientConfigRequest,
+    RustDeskRequest,
+    RustDeskTestRequest,
+)
 from app.security import require_super_admin
 from app.services import tcp_udp_manager
 from app.services.audit_service import log_action
@@ -15,10 +21,11 @@ router = APIRouter(prefix="/api/services", tags=["services"])
 
 @router.get("/network")
 def get_network_services(_admin: User = Depends(require_super_admin)):
-    """Return current go2rtc and RustDesk TCP/UDP configurations."""
+    """Return current go2rtc, RustDesk, and saved RustDesk client configurations."""
     return {
         "go2rtc": tcp_udp_manager.get_go2rtc(),
         "rustdesk": tcp_udp_manager.get_rustdesk(),
+        "rustdesk_client": tcp_udp_manager.get_rustdesk_client_config(),
     }
 
 
@@ -120,3 +127,59 @@ def delete_rustdesk(
         backup_file=res.get("backup_file"),
     )
     return res
+
+
+@router.put("/rustdesk/client-config")
+def save_rustdesk_client_config(
+    body: RustDeskClientConfigRequest,
+    admin: User = Depends(require_super_admin),
+    db: Session = Depends(get_db),
+):
+    """Save RustDesk client domains and public key for 1-click client configuration."""
+    res = tcp_udp_manager.save_rustdesk_client_config(
+        public_domain=body.public_domain,
+        relay_domain=body.relay_domain,
+        public_key=body.public_key,
+        api_url=body.api_url,
+    )
+    log_action(
+        db,
+        admin,
+        "rustdesk.client_config",
+        target=res["public_domain"] or "rustdesk-client",
+        details={"relay_domain": res["relay_domain"], "has_key": bool(res["public_key"])},
+    )
+    return res
+
+
+@router.post("/rustdesk/test")
+def test_rustdesk(
+    body: RustDeskTestRequest,
+    _admin: User = Depends(require_super_admin),
+):
+    """Run live TCP + UDP handshake probes for RustDesk internally and externally."""
+    try:
+        return tcp_udp_manager.test_rustdesk_connectivity(
+            ip=body.ip,
+            public_domain=body.public_domain,
+            web_ports=body.web_ports,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.post("/go2rtc/test")
+def test_go2rtc(
+    body: Go2RtcTestRequest,
+    _admin: User = Depends(require_super_admin),
+):
+    """Run live TCP probe for go2rtc internally and optionally externally."""
+    try:
+        return tcp_udp_manager.test_go2rtc_connectivity(
+            ip=body.ip,
+            public_port=body.public_port,
+            target_port=body.target_port,
+            public_domain=body.public_domain,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc

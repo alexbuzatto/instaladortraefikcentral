@@ -175,6 +175,32 @@ class RustDeskRequest(BaseModel):
     web_ports: bool = False
 
 
+class RustDeskClientConfigRequest(BaseModel):
+    """Saved RustDesk client settings for 1-click import string generation."""
+
+    public_domain: str = Field(default="", max_length=255)
+    relay_domain: str = Field(default="", max_length=255)
+    public_key: str = Field(default="", max_length=255)
+    api_url: str = Field(default="", max_length=255)
+
+
+class RustDeskTestRequest(BaseModel):
+    """Live connectivity test request for RustDesk."""
+
+    ip: str = Field(..., min_length=7, max_length=45)
+    public_domain: str = Field(default="", max_length=255)
+    web_ports: bool = False
+
+
+class Go2RtcTestRequest(BaseModel):
+    """Live connectivity test request for go2rtc."""
+
+    ip: str = Field(..., min_length=7, max_length=45)
+    public_port: int = Field(default=8555, ge=1, le=65535)
+    target_port: int = Field(default=8555, ge=1, le=65535)
+    public_domain: str = Field(default="", max_length=255)
+
+
 class RestoreBackupRequest(BaseModel):
     """Backup restore payload."""
 

@@ -7,6 +7,8 @@ import type {
   Go2RtcConfig,
   HostDiagnostics,
   InvalidDnsItem,
+  NetworkTestResult,
+  RustDeskClientConfig,
   RustDeskConfig,
   ServerPermission,
   SslStatusResponse,
@@ -141,7 +143,9 @@ export const api = {
 
   // TCP/UDP Network Services
   networkServices: () =>
-    request<{ go2rtc: Go2RtcConfig; rustdesk: RustDeskConfig }>("/api/services/network"),
+    request<{ go2rtc: Go2RtcConfig; rustdesk: RustDeskConfig; rustdesk_client: RustDeskClientConfig }>(
+      "/api/services/network"
+    ),
   saveGo2Rtc: (payload: { ip: string; public_port: number; target_port: number }) =>
     request<{ config: Go2RtcConfig; message: string; backup_file: string | null }>("/api/services/go2rtc", {
       method: "PUT",
@@ -162,6 +166,31 @@ export const api = {
   removeRustDesk: () =>
     request<{ config: RustDeskConfig; message: string }>("/api/services/rustdesk", {
       method: "DELETE",
+    }),
+  saveRustDeskClientConfig: (payload: {
+    public_domain: string;
+    relay_domain: string;
+    public_key: string;
+    api_url?: string;
+  }) =>
+    request<RustDeskClientConfig>("/api/services/rustdesk/client-config", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  testRustDesk: (payload: { ip: string; public_domain?: string; web_ports: boolean }) =>
+    request<NetworkTestResult>("/api/services/rustdesk/test", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  testGo2Rtc: (payload: {
+    ip: string;
+    public_port: number;
+    target_port: number;
+    public_domain?: string;
+  }) =>
+    request<NetworkTestResult>("/api/services/go2rtc/test", {
+      method: "POST",
+      body: JSON.stringify(payload),
     }),
 
   // Users & Permissions

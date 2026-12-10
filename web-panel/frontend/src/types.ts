@@ -88,6 +88,32 @@ export interface RustDeskConfig {
   ports: string[];
 }
 
+export interface RustDeskClientConfig {
+  public_domain: string;
+  relay_domain: string;
+  public_key: string;
+  api_url: string;
+  config_string: string;
+  cli_command: string;
+}
+
+export interface PortProbeResult {
+  port: number;
+  protocol: "tcp" | "udp";
+  ok: boolean;
+  reply_hex?: string | null;
+  error: string | null;
+}
+
+export interface NetworkTestResult {
+  ip: string;
+  public_domain: string;
+  dns: { domain: string; valid: boolean; ips: string[]; error?: string } | null;
+  internal: PortProbeResult[];
+  external: PortProbeResult[];
+  hints: string[];
+}
+
 export interface BackupItem {
   filename: string;
   target: string;

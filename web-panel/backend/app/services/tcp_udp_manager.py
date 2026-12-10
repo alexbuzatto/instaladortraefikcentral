@@ -1,15 +1,19 @@
 """1:1 compatible manager for go2rtc and RustDesk TCP/UDP routing in Traefik Central."""
 
+import base64
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+import json
 from pathlib import Path
 import re
 import shutil
+import socket
 from typing import Any
 
 from app.config import settings
 from app.services import docker_manager
 from app.services.file_lock import config_lock
-from app.services.servers_manager import validate_ip
+from app.services.servers_manager import check_dns_domains, validate_ip
 
 
 def _base_dir() -> Path:
@@ -522,3 +526,221 @@ def remove_rustdesk() -> dict[str, Any]:
             raise RuntimeError(msg)
 
     return {"config": get_rustdesk(), "message": msg, "backup_file": compose_bak.name}
+
+
+def _client_config_path() -> Path:
+    return Path(settings.PANEL_DATA_DIR) / "rustdesk_client.json"
+
+
+def generate_rustdesk_config_string(
+    host: str, relay: str = "", key: str = "", api: str = ""
+) -> str:
+    """Build official RustDesk 1-click import string (unpadded base64 reversed)."""
+    cleaned_host = host.strip()
+    if not cleaned_host:
+        return ""
+    payload = {
+        "host": cleaned_host,
+        "relay": relay.strip() or cleaned_host,
+        "key": key.strip(),
+        "api": api.strip(),
+    }
+    raw_json = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+    b64 = base64.b64encode(raw_json.encode("utf-8")).decode("utf-8").rstrip("=")
+    return b64[::-1]
+
+
+def _format_client_config(data: dict[str, Any]) -> dict[str, Any]:
+    public_domain = str(data.get("public_domain") or "").strip()
+    relay_domain = str(data.get("relay_domain") or "").strip()
+    public_key = str(data.get("public_key") or "").strip()
+    api_url = str(data.get("api_url") or "").strip()
+    config_string = generate_rustdesk_config_string(
+        host=public_domain,
+        relay=relay_domain or public_domain,
+        key=public_key,
+        api=api_url,
+    )
+    cli_command = f'rustdesk.exe --config "{config_string}"' if config_string else ""
+    return {
+        "public_domain": public_domain,
+        "relay_domain": relay_domain,
+        "public_key": public_key,
+        "api_url": api_url,
+        "config_string": config_string,
+        "cli_command": cli_command,
+    }
+
+
+def get_rustdesk_client_config() -> dict[str, Any]:
+    """Read persisted RustDesk client configuration metadata."""
+    path = _client_config_path()
+    if not path.exists():
+        return _format_client_config({})
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            return _format_client_config(raw)
+    except (OSError, json.JSONDecodeError):
+        pass
+    return _format_client_config({})
+
+
+def save_rustdesk_client_config(
+    public_domain: str,
+    relay_domain: str = "",
+    public_key: str = "",
+    api_url: str = "",
+) -> dict[str, Any]:
+    """Persist RustDesk client parameters for easy copy and 1-click import."""
+    path = _client_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "public_domain": public_domain.strip().lower(),
+        "relay_domain": relay_domain.strip().lower(),
+        "public_key": public_key.strip(),
+        "api_url": api_url.strip(),
+    }
+    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    return _format_client_config(payload)
+
+
+def _probe_tcp(host: str, port: int, timeout: float = 2.5) -> dict[str, Any]:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return {"port": port, "protocol": "tcp", "ok": True, "error": None}
+    except OSError as exc:
+        return {"port": port, "protocol": "tcp", "ok": False, "error": str(exc)}
+
+
+def _probe_rustdesk_udp(host: str, port: int = 21116, timeout: float = 2.5) -> dict[str, Any]:
+    """Send real RustDesk RegisterPeer protobuf probe over UDP and verify response."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.settimeout(timeout)
+    try:
+        # RendezvousMessage { register_peer (field 6, tag 0x32): { id: "probe" } }
+        sock.sendto(b"\x32\x07\x0a\x05probe", (host, port))
+        data, _ = sock.recvfrom(1024)
+        valid_reply = len(data) > 0 and data[0] == 0x3A
+        return {
+            "port": port,
+            "protocol": "udp",
+            "ok": valid_reply,
+            "reply_hex": data.hex(),
+            "error": None if valid_reply else "Resposta UDP inesperada",
+        }
+    except OSError as exc:
+        return {
+            "port": port,
+            "protocol": "udp",
+            "ok": False,
+            "reply_hex": None,
+            "error": str(exc),
+        }
+    finally:
+        sock.close()
+
+
+def _probe_rustdesk_target(host: str, web_ports: bool) -> list[dict[str, Any]]:
+    tcp_ports = [21115, 21116, 21117] + ([21118, 21119] if web_ports else [])
+    tasks = [("tcp", p) for p in tcp_ports] + [("udp", 21116)]
+
+    def _run_probe(item: tuple[str, int]) -> dict[str, Any]:
+        proto, port = item
+        return _probe_tcp(host, port) if proto == "tcp" else _probe_rustdesk_udp(host, port)
+
+    with ThreadPoolExecutor(max_workers=len(tasks)) as pool:
+        return list(pool.map(_run_probe, tasks))
+
+
+def test_rustdesk_connectivity(
+    ip: str, public_domain: str = "", web_ports: bool = False
+) -> dict[str, Any]:
+    """Probe RustDesk TCP and real UDP handshake both internally and via public domain."""
+    valid_ip = validate_ip(ip)
+    internal = _probe_rustdesk_target(valid_ip, web_ports)
+
+    domain_clean = public_domain.strip().lower()
+    dns_info = None
+    external: list[dict[str, Any]] = []
+    if domain_clean:
+        dns_res = check_dns_domains([domain_clean])
+        dns_info = dns_res[0] if dns_res else {"domain": domain_clean, "valid": False, "ips": []}
+        if dns_info["valid"]:
+            external = _probe_rustdesk_target(domain_clean, web_ports)
+
+    int_ok = all(r["ok"] for r in internal)
+    ext_ok = bool(external) and all(r["ok"] for r in external)
+    hints: list[str] = []
+
+    if not int_ok:
+        hints.append(
+            f"O servidor destino ({valid_ip}) falhou em responder em uma ou mais portas. "
+            "Verifique se os containers hbbs/hbbr estão rodando e publicados em mode: host."
+        )
+    if domain_clean:
+        if dns_info and not dns_info["valid"]:
+            hints.append(
+                f"O domínio '{domain_clean}' não resolveu no DNS público. Verifique o registro A/CNAME."
+            )
+        elif not ext_ok and int_ok:
+            hints.append(
+                "O destino interno respondeu, mas falhou pelo domínio externo. Confira o NAT / Port Forward "
+                "no roteador para este Traefik Central (e desligue a nuvem laranja da Cloudflare)."
+            )
+        elif int_ok and ext_ok:
+            hints.append(
+                "Todas as portas (incluindo 21116/UDP) responderam externamente! Se falhar dentro da "
+                "mesma rede local, ative Hairpin NAT ou teste pelo 4G; se ficar verde mas travar a tela, "
+                "use ALWAYS_USE_RELAY=Y no hbbs e confira a Key (id_ed25519.pub)."
+            )
+    elif int_ok:
+        hints.append(
+            "Destino interno respondendo normalmente. Informe o domínio público nos dados do cliente "
+            "para testar também o acesso externo."
+        )
+
+    return {
+        "ip": valid_ip,
+        "public_domain": domain_clean,
+        "dns": dns_info,
+        "internal": internal,
+        "external": external,
+        "hints": hints,
+    }
+
+
+def test_go2rtc_connectivity(
+    ip: str, public_port: int = 8555, target_port: int = 8555, public_domain: str = ""
+) -> dict[str, Any]:
+    """Probe go2rtc TCP port internally and optionally via public domain."""
+    valid_ip = validate_ip(ip)
+    internal = [_probe_tcp(valid_ip, target_port)]
+
+    domain_clean = public_domain.strip().lower()
+    dns_info = None
+    external: list[dict[str, Any]] = []
+    if domain_clean:
+        dns_res = check_dns_domains([domain_clean])
+        dns_info = dns_res[0] if dns_res else {"domain": domain_clean, "valid": False, "ips": []}
+        if dns_info["valid"]:
+            external = [_probe_tcp(domain_clean, public_port)]
+
+    hints: list[str] = []
+    if not internal[0]["ok"]:
+        hints.append(f"Porta {target_port}/TCP inacessível em {valid_ip}.")
+    elif domain_clean and dns_info and dns_info["valid"] and external and not external[0]["ok"]:
+        hints.append(
+            f"Porta {public_port}/TCP inacessível pelo domínio {domain_clean}. Confira o NAT no roteador."
+        )
+    elif internal[0]["ok"]:
+        hints.append("Conectividade TCP verificada com sucesso (lembre de também liberar UDP no roteador).")
+
+    return {
+        "ip": valid_ip,
+        "public_domain": domain_clean,
+        "dns": dns_info,
+        "internal": internal,
+        "external": external,
+        "hints": hints,
+    }

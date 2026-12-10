@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  Activity,
   ArrowRight,
   Check,
+  CheckCircle2,
   Copy,
   Info,
+  Laptop,
   Monitor,
   Network,
   Router,
@@ -12,10 +15,12 @@ import {
   Terminal,
   Trash2,
   Video,
+  XCircle,
 } from "lucide-react";
 import { Badge } from "../components/Badge";
 import { useToast } from "../contexts/ToastContext";
 import { api } from "../lib/api";
+import type { NetworkTestResult, PortProbeResult } from "../types";
 
 type GuideService = "rustdesk" | "go2rtc";
 type FirewallTab = "generic" | "mikrotik" | "linux";
@@ -29,13 +34,26 @@ export function NetworkServicesPage() {
   const [goIp, setGoIp] = useState("");
   const [goPublicPort, setGoPublicPort] = useState("8555");
   const [goTargetPort, setGoTargetPort] = useState("8555");
+  const [goDomain, setGoDomain] = useState("");
   const [savingGo, setSavingGo] = useState(false);
+  const [testingGo, setTestingGo] = useState(false);
+  const [goTestResult, setGoTestResult] = useState<NetworkTestResult | null>(null);
 
   // RustDesk
   const [rdEnabled, setRdEnabled] = useState(false);
   const [rdIp, setRdIp] = useState("");
   const [rdWebPorts, setRdWebPorts] = useState(false);
   const [savingRd, setSavingRd] = useState(false);
+  const [testingRd, setTestingRd] = useState(false);
+  const [rdTestResult, setRdTestResult] = useState<NetworkTestResult | null>(null);
+
+  // Saved RustDesk Client Config
+  const [clientDomain, setClientDomain] = useState("");
+  const [clientRelay, setClientRelay] = useState("");
+  const [clientKey, setClientKey] = useState("");
+  const [configString, setConfigString] = useState("");
+  const [cliCommand, setCliCommand] = useState("");
+  const [savingClient, setSavingClient] = useState(false);
 
   // Interactive guide state
   const [guideService, setGuideService] = useState<GuideService>("rustdesk");
@@ -54,6 +72,12 @@ export function NetworkServicesPage() {
       setRdEnabled(res.rustdesk.enabled);
       setRdIp(res.rustdesk.ip);
       setRdWebPorts(res.rustdesk.web_ports);
+
+      setClientDomain(res.rustdesk_client.public_domain || "");
+      setClientRelay(res.rustdesk_client.relay_domain || "");
+      setClientKey(res.rustdesk_client.public_key || "");
+      setConfigString(res.rustdesk_client.config_string || "");
+      setCliCommand(res.rustdesk_client.cli_command || "");
     } catch (err) {
       notify(err instanceof Error ? err.message : "Erro ao carregar serviços TCP/UDP.", "error");
     } finally {
@@ -69,7 +93,7 @@ export function NetworkServicesPage() {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(id);
-      notify("Comandos copiados para a área de transferência!");
+      notify("Copiado para a área de transferência!");
       setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 2000);
     } catch {
       notify("Não foi possível copiar automaticamente.", "warning");
@@ -100,11 +124,33 @@ export function NetworkServicesPage() {
     try {
       await api.removeGo2Rtc();
       notify("Configuração do go2rtc removida.");
+      setGoTestResult(null);
       await load();
     } catch (err) {
       notify(err instanceof Error ? err.message : "Erro ao remover go2rtc.", "error");
     } finally {
       setSavingGo(false);
+    }
+  };
+
+  const handleTestGo2Rtc = async () => {
+    if (!goIp.trim()) {
+      notify("Informe o IP do servidor go2rtc para testar.", "error");
+      return;
+    }
+    setTestingGo(true);
+    try {
+      const res = await api.testGo2Rtc({
+        ip: goIp.trim(),
+        public_port: Number(goPublicPort) || 8555,
+        target_port: Number(goTargetPort) || 8555,
+        public_domain: goDomain.trim() || undefined,
+      });
+      setGoTestResult(res);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Falha ao testar go2rtc.", "error");
+    } finally {
+      setTestingGo(false);
     }
   };
 
@@ -131,11 +177,54 @@ export function NetworkServicesPage() {
     try {
       await api.removeRustDesk();
       notify("Configuração do RustDesk removida.");
+      setRdTestResult(null);
       await load();
     } catch (err) {
       notify(err instanceof Error ? err.message : "Erro ao remover RustDesk.", "error");
     } finally {
       setSavingRd(false);
+    }
+  };
+
+  const handleTestRustDesk = async () => {
+    if (!rdIp.trim()) {
+      notify("Informe o IP do servidor RustDesk para testar.", "error");
+      return;
+    }
+    setTestingRd(true);
+    try {
+      const res = await api.testRustDesk({
+        ip: rdIp.trim(),
+        public_domain: clientDomain.trim() || undefined,
+        web_ports: rdWebPorts,
+      });
+      setRdTestResult(res);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Falha ao testar RustDesk.", "error");
+    } finally {
+      setTestingRd(false);
+    }
+  };
+
+  const handleSaveClientConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingClient(true);
+    try {
+      const res = await api.saveRustDeskClientConfig({
+        public_domain: clientDomain.trim(),
+        relay_domain: clientRelay.trim(),
+        public_key: clientKey.trim(),
+      });
+      setClientDomain(res.public_domain);
+      setClientRelay(res.relay_domain);
+      setClientKey(res.public_key);
+      setConfigString(res.config_string);
+      setCliCommand(res.cli_command);
+      notify("Configuração do cliente RustDesk salva!");
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Erro ao salvar dados do cliente.", "error");
+    } finally {
+      setSavingClient(false);
     }
   };
 
@@ -145,6 +234,8 @@ export function NetworkServicesPage() {
   const goTargetIp = goIp.trim() || "<IP-SERVIDOR-GO2RTC>";
   const goPub = Number(goPublicPort) || 8555;
   const goDst = Number(goTargetPort) || 8555;
+  const effectiveIdDomain = clientDomain.trim() || "rustdesk.seudominio.com.br";
+  const effectiveRelayDomain = clientRelay.trim() || effectiveIdDomain;
 
   const rustdeskPorts = [
     {
@@ -261,6 +352,64 @@ export function NetworkServicesPage() {
   const keyCmd =
     'cat "$(docker volume inspect rustdesk_data --format \'{{.Mountpoint}}\')/id_ed25519.pub"; echo';
 
+  const renderProbeBadges = (probes: PortProbeResult[]) => (
+    <div className="flex flex-wrap gap-1.5">
+      {probes.map((p) => (
+        <span
+          key={`${p.protocol}-${p.port}`}
+          title={p.error || (p.reply_hex ? `Resposta UDP: ${p.reply_hex}` : "OK")}
+          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-mono font-medium ${
+            p.ok
+              ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800"
+              : "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800"
+          }`}
+        >
+          {p.ok ? <CheckCircle2 className="h-3 w-3" /> : <XCircle className="h-3 w-3" />}
+          {p.port}/{p.protocol.toUpperCase()}
+        </span>
+      ))}
+    </div>
+  );
+
+  const renderTestBox = (res: NetworkTestResult) => (
+    <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-3.5 text-xs space-y-2.5">
+      <div>
+        <div className="font-semibold text-slate-800 dark:text-slate-100 mb-1">
+          Destino Interno ({res.ip})
+        </div>
+        {renderProbeBadges(res.internal)}
+      </div>
+
+      {res.public_domain && (
+        <div>
+          <div className="font-semibold text-slate-800 dark:text-slate-100 mb-1">
+            Acesso Externo ({res.public_domain})
+            {res.dns && (
+              <span className="ml-2 font-normal text-slate-500">
+                {res.dns.valid ? `DNS: ${res.dns.ips.join(", ")}` : "Sem DNS público"}
+              </span>
+            )}
+          </div>
+          {res.external.length > 0 ? (
+            renderProbeBadges(res.external)
+          ) : (
+            <span className="text-rose-600 dark:text-rose-400">
+              Não foi possível testar externamente (DNS inválido).
+            </span>
+          )}
+        </div>
+      )}
+
+      {res.hints.length > 0 && (
+        <div className="space-y-1 pt-1 border-t border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300">
+          {res.hints.map((h, idx) => (
+            <div key={idx}>• {h}</div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div className="space-y-6">
       <div>
@@ -364,25 +513,44 @@ export function NetworkServicesPage() {
             </div>
           </div>
 
-          <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/70 p-3 text-xs text-slate-600 dark:text-slate-300">
-            Encaminhe a porta <strong>{goPub}/TCP + {goPub}/UDP</strong> no seu roteador/firewall
-            para o <strong>IP do Traefik Central</strong>. Veja o passo a passo abaixo.
+          <div>
+            <label className="block text-xs font-medium text-slate-500 mb-1">
+              Domínio para teste externo (opcional)
+            </label>
+            <input
+              type="text"
+              placeholder="ex: webrtc.empresa.com.br"
+              value={goDomain}
+              onChange={(e) => setGoDomain(e.target.value)}
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-1.5 text-xs focus:border-blue-500 focus:outline-none"
+            />
           </div>
 
-          <div className="flex items-center justify-between gap-2 pt-2">
-            {goEnabled ? (
+          {goTestResult && renderTestBox(goTestResult)}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+            <div className="flex items-center gap-2">
+              {goEnabled && (
+                <button
+                  type="button"
+                  onClick={() => void handleRemoveGo2Rtc()}
+                  disabled={savingGo}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 dark:border-rose-900/70 text-rose-600 dark:text-rose-400 px-3 py-2 text-xs font-medium hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Remover
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => void handleRemoveGo2Rtc()}
-                disabled={savingGo}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 dark:border-rose-900/70 text-rose-600 dark:text-rose-400 px-3.5 py-2 text-sm font-medium hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                onClick={() => void handleTestGo2Rtc()}
+                disabled={testingGo || !goIp.trim()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-medium hover:border-blue-500 disabled:opacity-50"
               >
-                <Trash2 className="h-4 w-4" />
-                Remover
+                <Activity className={`h-3.5 w-3.5 text-blue-600 ${testingGo ? "animate-pulse" : ""}`} />
+                {testingGo ? "Testando..." : "Testar Conexão"}
               </button>
-            ) : (
-              <span />
-            )}
+            </div>
             <button
               type="submit"
               disabled={savingGo}
@@ -436,34 +604,40 @@ export function NetworkServicesPage() {
             Incluir portas Web Client (21118/TCP e 21119/TCP)
           </label>
 
-          <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/70 p-3 text-xs text-slate-600 dark:text-slate-300 space-y-1">
-            <div>
-              Portas encaminhadas para <strong>{rdTargetIp}</strong>:{" "}
-              <code className="font-mono">
-                21115/TCP, 21116/TCP, 21116/UDP, 21117/TCP
-                {rdWebPorts ? ", 21118/TCP, 21119/TCP" : ""}
-              </code>
-            </div>
-            <div>
-              Consulte o <strong>Guia Detalhado</strong> abaixo para regras em qualquer roteador,
-              MikroTik, UFW/VPS e configuração do cliente RustDesk.
-            </div>
+          <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/70 p-3 text-xs text-slate-600 dark:text-slate-300">
+            Portas encaminhadas para <strong>{rdTargetIp}</strong>:{" "}
+            <code className="font-mono">
+              21115/TCP, 21116/TCP, 21116/UDP, 21117/TCP
+              {rdWebPorts ? ", 21118/TCP, 21119/TCP" : ""}
+            </code>
           </div>
 
-          <div className="flex items-center justify-between gap-2 pt-2">
-            {rdEnabled ? (
+          {rdTestResult && renderTestBox(rdTestResult)}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+            <div className="flex items-center gap-2">
+              {rdEnabled && (
+                <button
+                  type="button"
+                  onClick={() => void handleRemoveRustDesk()}
+                  disabled={savingRd}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 dark:border-rose-900/70 text-rose-600 dark:text-rose-400 px-3 py-2 text-xs font-medium hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Remover
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => void handleRemoveRustDesk()}
-                disabled={savingRd}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 dark:border-rose-900/70 text-rose-600 dark:text-rose-400 px-3.5 py-2 text-sm font-medium hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                onClick={() => void handleTestRustDesk()}
+                disabled={testingRd || !rdIp.trim()}
+                title="Testa todas as portas TCP e envia handshake UDP 21116 real"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-medium hover:border-blue-500 disabled:opacity-50"
               >
-                <Trash2 className="h-4 w-4" />
-                Remover
+                <Activity className={`h-3.5 w-3.5 text-blue-600 ${testingRd ? "animate-pulse" : ""}`} />
+                {testingRd ? "Testando..." : "Testar Portas + UDP"}
               </button>
-            ) : (
-              <span />
-            )}
+            </div>
             <button
               type="submit"
               disabled={savingRd}
@@ -474,6 +648,161 @@ export function NetworkServicesPage() {
             </button>
           </div>
         </form>
+      </div>
+
+      {/* RustDesk Client Configuration Generator & Saver */}
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
+        <div className="flex items-center gap-2.5 border-b border-slate-200 dark:border-slate-800 pb-4">
+          <Laptop className="h-5 w-5 text-blue-600 dark:text-blue-400" />
+          <div>
+            <h2 className="font-semibold text-base">
+              Configuração Pronta para os Computadores Clientes (RustDesk)
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Salve o domínio e a chave pública do servidor para testar o acesso externo e gerar a
+              configuração pronta para copiar nos computadores.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <form onSubmit={handleSaveClientConfig} className="space-y-3.5">
+            <div>
+              <label className="block text-xs font-medium mb-1">
+                Domínio Público — Servidor ID (ex: rustdesk.riquest.com.br)
+              </label>
+              <input
+                type="text"
+                placeholder="rustdesk.riquest.com.br"
+                value={clientDomain}
+                onChange={(e) => setClientDomain(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium mb-1">
+                Domínio do Relay — opcional (ex: rustdeskhbbr.riquest.com.br)
+              </label>
+              <input
+                type="text"
+                placeholder="Se vazio, usa o mesmo domínio do Servidor ID"
+                value={clientRelay}
+                onChange={(e) => setClientRelay(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium mb-1">
+                Chave Pública (Key — saída de id_ed25519.pub em {rdTargetIp})
+              </label>
+              <input
+                type="text"
+                placeholder="Cole aqui o conteúdo de id_ed25519.pub"
+                value={clientKey}
+                onChange={(e) => setClientKey(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm font-mono focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="submit"
+                disabled={savingClient}
+                className="inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white px-4 py-2 text-sm font-semibold"
+              >
+                <Save className="h-4 w-4" />
+                {savingClient ? "Salvando..." : "Salvar & Gerar Config Cliente"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleTestRustDesk()}
+                disabled={testingRd || !rdIp.trim()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-medium hover:border-blue-500 disabled:opacity-50"
+              >
+                <Activity className="h-3.5 w-3.5 text-blue-600" />
+                Testar Interno + Externo
+              </button>
+            </div>
+          </form>
+
+          {/* Ready-to-use Client Output */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 p-4 space-y-3 text-xs">
+            <div className="font-semibold text-sm text-slate-900 dark:text-white">
+              Dados para colocar no app RustDesk (Configurações → Rede)
+            </div>
+
+            {[
+              { id: "cid", label: "Servidor ID", value: effectiveIdDomain },
+              { id: "crelay", label: "Servidor Relay", value: effectiveRelayDomain },
+              { id: "ckey", label: "Key", value: clientKey.trim() || "(cole a chave id_ed25519.pub ao lado)" },
+            ].map((field) => (
+              <div key={field.id} className="space-y-1">
+                <div className="text-slate-500 dark:text-slate-400 font-medium">{field.label}</div>
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-3 py-1.5 font-mono truncate">
+                    {field.value}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopy(field.id, field.value)}
+                    className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-1.5 hover:border-blue-500 shrink-0"
+                    title="Copiar"
+                  >
+                    {copiedId === field.id ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                </div>
+              </div>
+            ))}
+
+            {configString && (
+              <div className="pt-2 border-t border-slate-200 dark:border-slate-700 space-y-2">
+                <div className="font-medium text-blue-700 dark:text-blue-300">
+                  Importação em 1 clique (colar em Configurações → Rede ou usar via linha de comando):
+                </div>
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 rounded-lg bg-slate-950 text-slate-100 px-3 py-2 font-mono truncate">
+                    {configString}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopy("cstr", configString)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-medium hover:border-blue-500 shrink-0"
+                  >
+                    {copiedId === "cstr" ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    Copiar String
+                  </button>
+                </div>
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 rounded-lg bg-slate-950 text-slate-100 px-3 py-2 font-mono truncate">
+                    {cliCommand}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopy("ccli", cliCommand)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-medium hover:border-blue-500 shrink-0"
+                  >
+                    {copiedId === "ccli" ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    Copiar CLI
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
       </div>
 
       {/* Detailed Network, Ports & Firewall Guide */}
@@ -678,16 +1007,16 @@ export function NetworkServicesPage() {
           )}
         </div>
 
-        {/* RustDesk Client & P2P Tips */}
+        {/* RustDesk Server Key Command & P2P Tips */}
         {guideService === "rustdesk" && (
           <div className="rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/50 dark:bg-blue-950/25 p-4 space-y-2.5 text-xs">
             <div className="font-semibold text-sm text-blue-900 dark:text-blue-200">
-              Configuração no Cliente RustDesk & Dica de P2P atrás de Proxy
+              Como pegar a Chave Pública no Servidor & Dica de P2P atrás de Proxy
             </div>
             <ol className="list-decimal list-inside space-y-1.5 text-slate-700 dark:text-slate-300">
               <li>
-                No servidor RustDesk (<strong>{rdTargetIp}</strong>), obtenha a chave pública{" "}
-                <code className="font-mono">id_ed25519.pub</code> com o comando:
+                No servidor RustDesk (<strong>{rdTargetIp}</strong>), leia a chave{" "}
+                <code className="font-mono">id_ed25519.pub</code> direto do volume com o comando:
                 <div className="mt-1.5 flex items-center gap-2">
                   <code className="flex-1 rounded-lg bg-slate-950 text-slate-100 px-3 py-2 font-mono overflow-x-auto">
                     {keyCmd}
@@ -704,11 +1033,6 @@ export function NetworkServicesPage() {
                     )}
                   </button>
                 </div>
-              </li>
-              <li>
-                No app RustDesk de cada computador (<strong>Configurações → Rede</strong>), preencha{" "}
-                <strong>Servidor ID</strong> e <strong>Servidor Relay</strong> com o seu domínio
-                (com proxy Cloudflare desligado) e cole a chave em <strong>Key</strong>.
               </li>
               <li>
                 <strong>Se o cliente ficar online (verde) mas travar ao abrir a tela:</strong> como o
