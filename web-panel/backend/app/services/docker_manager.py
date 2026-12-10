@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import shlex
 import shutil
 import socket
 import subprocess
@@ -165,6 +166,116 @@ def deploy_stack_with_rollback(
     )
     reason = err or out or "Serviço não atingiu 1/1 em 20s."
     return False, f"Falha no deploy; backup restaurado ({reason})."
+
+
+def _restore_local_backups(
+    compose_file: Path,
+    compose_backup: Path,
+    dynamic_file: Path,
+    dynamic_backup: Path | None,
+) -> None:
+    if compose_backup.exists():
+        shutil.copy2(compose_backup, compose_file)
+    if dynamic_backup and dynamic_backup.exists():
+        shutil.copy2(dynamic_backup, dynamic_file)
+    elif dynamic_file.exists():
+        dynamic_file.unlink()
+
+
+def update_traefik_service_with_rollback(
+    compose_file: Path,
+    compose_backup: Path,
+    dynamic_file: Path,
+    dynamic_backup: Path | None,
+    remove_arg_prefixes: tuple[str, ...],
+    add_args: list[str],
+    managed_ports: list[tuple[int, str]],
+    desired_ports: list[tuple[int, str]],
+) -> tuple[bool, str]:
+    """Update only managed args/ports on the live Traefik Swarm service with rollback."""
+    if not _has_docker():
+        return True, "Arquivos atualizados (Docker CLI indisponível para atualização automática)."
+
+    rc_insp, out_insp, err_insp = _run(
+        [
+            "docker",
+            "service",
+            "inspect",
+            "--format",
+            "{{json .Spec}}",
+            settings.TRAEFIK_SERVICE_NAME,
+        ],
+        timeout=15,
+    )
+    if rc_insp != 0 or not out_insp:
+        _restore_local_backups(compose_file, compose_backup, dynamic_file, dynamic_backup)
+        reason = err_insp or "Serviço Traefik Central não encontrado no Swarm."
+        return False, f"Falha ao inspecionar serviço; backup restaurado ({reason})."
+
+    try:
+        spec = json.loads(out_insp)
+    except json.JSONDecodeError as exc:
+        _restore_local_backups(compose_file, compose_backup, dynamic_file, dynamic_backup)
+        return False, f"Falha ao ler spec do serviço; backup restaurado ({exc})."
+
+    current_args = spec.get("TaskTemplate", {}).get("ContainerSpec", {}).get("Args") or []
+    current_ports = spec.get("EndpointSpec", {}).get("Ports") or []
+
+    new_args = [
+        a for a in current_args if not any(a.startswith(pfx) for pfx in remove_arg_prefixes)
+    ] + list(add_args)
+
+    managed_set = {(int(p), proto.lower()) for p, proto in managed_ports}
+    desired_set = {(int(p), proto.lower()) for p, proto in desired_ports}
+    already_host: set[tuple[int, str]] = set()
+    rm_flags: list[str] = []
+
+    for port_cfg in current_ports:
+        tport = int(port_cfg.get("TargetPort", 0))
+        proto = str(port_cfg.get("Protocol", "tcp")).lower()
+        pmode = str(port_cfg.get("PublishMode", "ingress")).lower()
+        key = (tport, proto)
+        if key in managed_set:
+            if key in desired_set and pmode == "host":
+                already_host.add(key)
+            else:
+                rm_flags.extend(
+                    ["--publish-rm", f"mode={pmode},target={tport},protocol={proto}"]
+                )
+
+    add_flags: list[str] = []
+    for port, proto in desired_ports:
+        key = (int(port), proto.lower())
+        if key not in already_host:
+            add_flags.extend(
+                [
+                    "--publish-add",
+                    f"published={key[0]},target={key[0]},protocol={key[1]},mode=host",
+                ]
+            )
+
+    cmd = ["docker", "service", "update", "--detach=false"]
+    if new_args:
+        cmd.extend(["--args", shlex.join(new_args)])
+    cmd.extend(rm_flags)
+    cmd.extend(add_flags)
+    cmd.append(settings.TRAEFIK_SERVICE_NAME)
+
+    rc, out, err = _run(cmd, timeout=45)
+    if rc == 0:
+        for _ in range(10):
+            status = get_traefik_status()
+            if status.get("replicas") == "1/1":
+                return True, "Serviço Traefik Central atualizado com sucesso (1/1)."
+            time.sleep(1)
+
+    _restore_local_backups(compose_file, compose_backup, dynamic_file, dynamic_backup)
+    _run(
+        ["docker", "service", "update", "--rollback", settings.TRAEFIK_SERVICE_NAME],
+        timeout=30,
+    )
+    reason = err or out or "Serviço não atingiu 1/1."
+    return False, f"Falha na atualização do serviço; backup restaurado ({reason})."
 
 
 def read_acme_json() -> list[dict[str, Any]]:

@@ -9,8 +9,8 @@ from app.services import docker_manager, servers_manager
 def test_setup_rbac_and_permissions_flow(isolated_env, monkeypatch):
     monkeypatch.setattr(
         docker_manager,
-        "deploy_stack_with_rollback",
-        lambda *_args: (True, "OK"),
+        "update_traefik_service_with_rollback",
+        lambda *_args, **_kwargs: (True, "OK"),
     )
 
     with TestClient(app) as client:

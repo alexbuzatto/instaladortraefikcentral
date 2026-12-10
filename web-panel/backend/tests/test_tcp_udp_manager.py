@@ -10,8 +10,8 @@ from app.services import docker_manager, tcp_udp_manager
 def test_go2rtc_and_rustdesk_coexist_and_rollback(isolated_env, monkeypatch):
     monkeypatch.setattr(
         docker_manager,
-        "deploy_stack_with_rollback",
-        lambda *_args: (True, "OK"),
+        "update_traefik_service_with_rollback",
+        lambda *_args, **_kwargs: (True, "OK"),
     )
 
     # 1) Enable go2rtc
@@ -46,14 +46,14 @@ def test_go2rtc_and_rustdesk_coexist_and_rollback(isolated_env, monkeypatch):
     assert tcp_udp_manager.get_rustdesk()["enabled"] is True
 
     # 4) Verify rollback on failed deploy preserves previous RustDesk state
-    def failing_deploy(compose_file, compose_bak, dyn_file, dyn_bak):
+    def failing_update(compose_file, compose_backup, dynamic_file, dynamic_backup, **_kwargs):
         import shutil
-        shutil.copy2(compose_bak, compose_file)
-        if dyn_bak and dyn_bak.exists():
-            shutil.copy2(dyn_bak, dyn_file)
+        shutil.copy2(compose_backup, compose_file)
+        if dynamic_backup and dynamic_backup.exists():
+            shutil.copy2(dynamic_backup, dynamic_file)
         return False, "Falha simulada"
 
-    monkeypatch.setattr(docker_manager, "deploy_stack_with_rollback", failing_deploy)
+    monkeypatch.setattr(docker_manager, "update_traefik_service_with_rollback", failing_update)
     with pytest.raises(RuntimeError, match="Falha simulada"):
         tcp_udp_manager.save_rustdesk("192.168.25.231", web_ports=False)
 
@@ -61,3 +61,71 @@ def test_go2rtc_and_rustdesk_coexist_and_rollback(isolated_env, monkeypatch):
     current_rd = tcp_udp_manager.get_rustdesk()
     assert current_rd["ip"] == "192.168.25.230"
     assert current_rd["web_ports"] is True
+
+
+def test_update_traefik_service_preserves_ingress_8080_and_go2rtc(isolated_env, monkeypatch):
+    import json
+    import shlex
+
+    recorded_cmds = []
+
+    fake_spec = {
+        "TaskTemplate": {
+            "ContainerSpec": {
+                "Args": [
+                    "--api.dashboard=true",
+                    "--entrypoints.web.address=:80",
+                    "--entrypoints.websecure.address=:443",
+                    "--entrypoints.dashboard.address=:8080",
+                    "--entrypoints.go2rtc-tcp.address=:8555/tcp",
+                    "--entrypoints.go2rtc-udp.address=:8555/udp",
+                ]
+            }
+        },
+        "EndpointSpec": {
+            "Ports": [
+                {"Protocol": "tcp", "TargetPort": 80, "PublishedPort": 80, "PublishMode": "host"},
+                {"Protocol": "tcp", "TargetPort": 443, "PublishedPort": 443, "PublishMode": "host"},
+                {"Protocol": "tcp", "TargetPort": 8080, "PublishedPort": 8080, "PublishMode": "ingress"},
+                {"Protocol": "tcp", "TargetPort": 8555, "PublishedPort": 8555, "PublishMode": "host"},
+                {"Protocol": "udp", "TargetPort": 8555, "PublishedPort": 8555, "PublishMode": "host"},
+            ]
+        },
+    }
+
+    monkeypatch.setattr(docker_manager, "_has_docker", lambda: True)
+    monkeypatch.setattr(
+        docker_manager,
+        "get_traefik_status",
+        lambda: {"docker_available": True, "stack_active": True, "replicas": "1/1"},
+    )
+
+    def fake_run(cmd, timeout=15):
+        recorded_cmds.append(cmd)
+        if cmd[:3] == ["docker", "service", "inspect"]:
+            return 0, json.dumps(fake_spec), ""
+        return 0, "updated", ""
+
+    monkeypatch.setattr(docker_manager, "_run", fake_run)
+
+    res = tcp_udp_manager.save_rustdesk("192.168.25.230", web_ports=True)
+    assert res["config"]["enabled"] is True
+
+    update_cmd = next(c for c in recorded_cmds if c[:3] == ["docker", "service", "update"])
+    joined = " ".join(update_cmd)
+    assert "8080" in joined  # only inside --args dashboard entrypoint, NEVER in publish flags
+    assert "--publish-rm" not in update_cmd
+    for i, tok in enumerate(update_cmd):
+        if tok == "--publish-add":
+            val = update_cmd[i + 1]
+            assert not val.startswith("published=8080,")
+            assert not val.startswith("published=8555,")
+            assert "mode=host" in val
+
+    args_idx = update_cmd.index("--args")
+    new_args = shlex.split(update_cmd[args_idx + 1])
+    assert "--entrypoints.go2rtc-tcp.address=:8555/tcp" in new_args
+    assert "--entrypoints.rustdesk-21115.address=:21115/tcp" in new_args
+    assert "--entrypoints.rustdesk-21116-udp.address=:21116/udp" in new_args
+    assert "--entrypoints.rustdesk-21118.address=:21118/tcp" in new_args
+    assert "--entrypoints.rustdesk-21119.address=:21119/tcp" in new_args

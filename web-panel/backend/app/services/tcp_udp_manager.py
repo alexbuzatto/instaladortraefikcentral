@@ -188,8 +188,22 @@ def save_go2rtc(ip: str, public_port: int, target_port: int) -> dict[str, Any]:
         _update_compose_go2rtc(compose_path, old_port, True, public_port)
         _write_go2rtc_yml(go2rtc_path, valid_ip, public_port, target_port)
 
-        ok, msg = docker_manager.deploy_stack_with_rollback(
-            compose_path, compose_bak, go2rtc_path, dynamic_bak
+        managed_ports = [(public_port, "tcp"), (public_port, "udp")]
+        if old_port is not None and old_port != public_port:
+            managed_ports.extend([(old_port, "tcp"), (old_port, "udp")])
+
+        ok, msg = docker_manager.update_traefik_service_with_rollback(
+            compose_file=compose_path,
+            compose_backup=compose_bak,
+            dynamic_file=go2rtc_path,
+            dynamic_backup=dynamic_bak,
+            remove_arg_prefixes=("--entrypoints.go2rtc-",),
+            add_args=[
+                f"--entrypoints.go2rtc-tcp.address=:{public_port}/tcp",
+                f"--entrypoints.go2rtc-udp.address=:{public_port}/udp",
+            ],
+            managed_ports=managed_ports,
+            desired_ports=[(public_port, "tcp"), (public_port, "udp")],
         )
         if not ok:
             raise RuntimeError(msg)
@@ -215,8 +229,19 @@ def remove_go2rtc() -> dict[str, Any]:
         _update_compose_go2rtc(compose_path, current["public_port"], False, current["public_port"])
         go2rtc_path.unlink(missing_ok=True)
 
-        ok, msg = docker_manager.deploy_stack_with_rollback(
-            compose_path, compose_bak, go2rtc_path, dynamic_bak
+        managed_ports = [
+            (current["public_port"], "tcp"),
+            (current["public_port"], "udp"),
+        ]
+        ok, msg = docker_manager.update_traefik_service_with_rollback(
+            compose_file=compose_path,
+            compose_backup=compose_bak,
+            dynamic_file=go2rtc_path,
+            dynamic_backup=dynamic_bak,
+            remove_arg_prefixes=("--entrypoints.go2rtc-",),
+            add_args=[],
+            managed_ports=managed_ports,
+            desired_ports=[],
         )
         if not ok:
             raise RuntimeError(msg)
@@ -413,8 +438,44 @@ def save_rustdesk(ip: str, web_ports: bool = False) -> dict[str, Any]:
         _update_compose_rustdesk(compose_path, True, web_ports)
         _write_rustdesk_yml(rustdesk_path, valid_ip, web_ports)
 
-        ok, msg = docker_manager.deploy_stack_with_rollback(
-            compose_path, compose_bak, rustdesk_path, dynamic_bak
+        add_args = [
+            "--entrypoints.rustdesk-21115.address=:21115/tcp",
+            "--entrypoints.rustdesk-21116-tcp.address=:21116/tcp",
+            "--entrypoints.rustdesk-21116-udp.address=:21116/udp",
+            "--entrypoints.rustdesk-21117.address=:21117/tcp",
+        ]
+        desired_ports = [
+            (21115, "tcp"),
+            (21116, "tcp"),
+            (21116, "udp"),
+            (21117, "tcp"),
+        ]
+        if web_ports:
+            add_args.extend(
+                [
+                    "--entrypoints.rustdesk-21118.address=:21118/tcp",
+                    "--entrypoints.rustdesk-21119.address=:21119/tcp",
+                ]
+            )
+            desired_ports.extend([(21118, "tcp"), (21119, "tcp")])
+
+        managed_ports = [
+            (21115, "tcp"),
+            (21116, "tcp"),
+            (21116, "udp"),
+            (21117, "tcp"),
+            (21118, "tcp"),
+            (21119, "tcp"),
+        ]
+        ok, msg = docker_manager.update_traefik_service_with_rollback(
+            compose_file=compose_path,
+            compose_backup=compose_bak,
+            dynamic_file=rustdesk_path,
+            dynamic_backup=dynamic_bak,
+            remove_arg_prefixes=("--entrypoints.rustdesk-",),
+            add_args=add_args,
+            managed_ports=managed_ports,
+            desired_ports=desired_ports,
         )
         if not ok:
             raise RuntimeError(msg)
@@ -439,8 +500,23 @@ def remove_rustdesk() -> dict[str, Any]:
         _update_compose_rustdesk(compose_path, False, False)
         rustdesk_path.unlink(missing_ok=True)
 
-        ok, msg = docker_manager.deploy_stack_with_rollback(
-            compose_path, compose_bak, rustdesk_path, dynamic_bak
+        managed_ports = [
+            (21115, "tcp"),
+            (21116, "tcp"),
+            (21116, "udp"),
+            (21117, "tcp"),
+            (21118, "tcp"),
+            (21119, "tcp"),
+        ]
+        ok, msg = docker_manager.update_traefik_service_with_rollback(
+            compose_file=compose_path,
+            compose_backup=compose_bak,
+            dynamic_file=rustdesk_path,
+            dynamic_backup=dynamic_bak,
+            remove_arg_prefixes=("--entrypoints.rustdesk-",),
+            add_args=[],
+            managed_ports=managed_ports,
+            desired_ports=[],
         )
         if not ok:
             raise RuntimeError(msg)
