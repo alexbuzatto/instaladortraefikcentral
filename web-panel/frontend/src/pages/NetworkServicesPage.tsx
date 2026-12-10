@@ -5,13 +5,19 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Download,
+  Eye,
+  EyeOff,
+  FileCode2,
   Info,
+  KeyRound,
   Laptop,
   Monitor,
   Network,
   Router,
   Save,
   ShieldAlert,
+  ShieldCheck,
   Terminal,
   Trash2,
   Video,
@@ -20,6 +26,12 @@ import {
 import { Badge } from "../components/Badge";
 import { useToast } from "../contexts/ToastContext";
 import { api } from "../lib/api";
+import {
+  buildRustDeskGpoScript,
+  downloadTextFile,
+  type GpoApproveMode,
+  type GpoVerificationMethod,
+} from "../lib/rustdeskGpo";
 import type { NetworkTestResult, PortProbeResult } from "../types";
 
 type GuideService = "rustdesk" | "go2rtc";
@@ -50,10 +62,23 @@ export function NetworkServicesPage() {
   // Saved RustDesk Client Config
   const [clientDomain, setClientDomain] = useState("");
   const [clientRelay, setClientRelay] = useState("");
+  const [clientApi, setClientApi] = useState("");
   const [clientKey, setClientKey] = useState("");
   const [configString, setConfigString] = useState("");
   const [cliCommand, setCliCommand] = useState("");
   const [savingClient, setSavingClient] = useState(false);
+
+  // GPO Script Generator (100% browser-side; password never sent to backend)
+  const [gpoInstallerPath, setGpoInstallerPath] = useState(
+    "\\\\SEU-SERVIDOR\\DeployRustDesk$\\rustdesk.exe"
+  );
+  const [gpoPassword, setGpoPassword] = useState("");
+  const [gpoShowPassword, setGpoShowPassword] = useState(false);
+  const [gpoVerification, setGpoVerification] = useState<GpoVerificationMethod>(
+    "use-permanent-password"
+  );
+  const [gpoApprove, setGpoApprove] = useState<GpoApproveMode>("password");
+  const [gpoShowPreview, setGpoShowPreview] = useState(false);
 
   // Interactive guide state
   const [guideService, setGuideService] = useState<GuideService>("rustdesk");
@@ -75,6 +100,7 @@ export function NetworkServicesPage() {
 
       setClientDomain(res.rustdesk_client.public_domain || "");
       setClientRelay(res.rustdesk_client.relay_domain || "");
+      setClientApi(res.rustdesk_client.api_url || "");
       setClientKey(res.rustdesk_client.public_key || "");
       setConfigString(res.rustdesk_client.config_string || "");
       setCliCommand(res.rustdesk_client.cli_command || "");
@@ -214,9 +240,11 @@ export function NetworkServicesPage() {
         public_domain: clientDomain.trim(),
         relay_domain: clientRelay.trim(),
         public_key: clientKey.trim(),
+        api_url: clientApi.trim(),
       });
       setClientDomain(res.public_domain);
       setClientRelay(res.relay_domain);
+      setClientApi(res.api_url || "");
       setClientKey(res.public_key);
       setConfigString(res.config_string);
       setCliCommand(res.cli_command);
@@ -695,6 +723,19 @@ export function NetworkServicesPage() {
 
             <div>
               <label className="block text-xs font-medium mb-1">
+                Servidor API / Painel Web — opcional (ex: https://rustdesk.riquest.com.br)
+              </label>
+              <input
+                type="text"
+                placeholder="https://rustdesk.riquest.com.br"
+                value={clientApi}
+                onChange={(e) => setClientApi(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium mb-1">
                 Chave Pública (Key — saída de id_ed25519.pub em {rdTargetIp})
               </label>
               <input
@@ -736,6 +777,11 @@ export function NetworkServicesPage() {
             {[
               { id: "cid", label: "Servidor ID", value: effectiveIdDomain },
               { id: "crelay", label: "Servidor Relay", value: effectiveRelayDomain },
+              {
+                id: "capi",
+                label: "Servidor API",
+                value: clientApi.trim() || "(opcional — deixe em branco se não usar rustdesk-api)",
+              },
               { id: "ckey", label: "Key", value: clientKey.trim() || "(cole a chave id_ed25519.pub ao lado)" },
             ].map((field) => (
               <div key={field.id} className="space-y-1">
@@ -804,6 +850,211 @@ export function NetworkServicesPage() {
           </div>
         </div>
       </div>
+
+      {/* GPO Windows / Active Directory Automation */}
+      {(() => {
+        const gpoScript = buildRustDeskGpoScript({
+          installerPath: gpoInstallerPath,
+          idServer: effectiveIdDomain,
+          relayServer: effectiveRelayDomain,
+          apiServer: clientApi.trim(),
+          publicKey: clientKey.trim(),
+          permanentPassword: gpoPassword,
+          verificationMethod: gpoVerification,
+          approveMode: gpoApprove,
+        });
+
+        const handleDownloadGpo = () => {
+          downloadTextFile("Deploy-RustDesk.ps1", gpoScript);
+          if (!clientKey.trim() || !gpoPassword) {
+            notify(
+              "Script baixado! Preencha a Key e a senha padrão antes de publicar na GPO.",
+              "warning"
+            );
+          } else {
+            notify("Script Deploy-RustDesk.ps1 gerado e baixado!");
+          }
+        };
+
+        return (
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
+              <div className="flex items-center gap-2.5">
+                <FileCode2 className="h-5 w-5 text-blue-600 dark:text-blue-400" />
+                <div>
+                  <h2 className="font-semibold text-base">
+                    Automação em Massa via GPO (Windows / Active Directory)
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Gera e baixa o script PowerShell (Deploy-RustDesk.ps1) já preenchido com ID,
+                    Relay, API, Key e senha permanente padrão para as estações do domínio.
+                  </p>
+                </div>
+              </div>
+              <Badge variant="blue">100% local no navegador</Badge>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Left: Local generator inputs */}
+              <div className="space-y-3.5">
+                <div>
+                  <label className="block text-xs font-medium mb-1">
+                    Caminho do instalador na rede ($InstallerPath)
+                  </label>
+                  <input
+                    type="text"
+                    value={gpoInstallerPath}
+                    onChange={(e) => setGpoInstallerPath(e.target.value)}
+                    placeholder="\\SERVIDOR\DeployRustDesk$\rustdesk.exe"
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm font-mono focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium mb-1">
+                    Senha permanente padrão das estações ($PermanentPassword)
+                  </label>
+                  <div className="relative">
+                    <KeyRound className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type={gpoShowPassword ? "text" : "password"}
+                      value={gpoPassword}
+                      onChange={(e) => setGpoPassword(e.target.value)}
+                      placeholder="Digite a senha padrão fixa de acesso remoto"
+                      autoComplete="new-password"
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 pl-10 pr-10 py-2 text-sm font-mono focus:border-blue-500 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setGpoShowPassword((v) => !v)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                      title={gpoShowPassword ? "Ocultar senha" : "Mostrar senha"}
+                    >
+                      {gpoShowPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                  <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">
+                    <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                    Gerado 100% no navegador — esta senha nunca é enviada nem salva no servidor.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium mb-1">Método de verificação</label>
+                    <select
+                      value={gpoVerification}
+                      onChange={(e) => setGpoVerification(e.target.value as GpoVerificationMethod)}
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs focus:border-blue-500 focus:outline-none"
+                    >
+                      <option value="use-permanent-password">Somente senha fixa</option>
+                      <option value="use-both-passwords">Senha fixa + temporária</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium mb-1">Modo de aprovação</label>
+                    <select
+                      value={gpoApprove}
+                      onChange={(e) => setGpoApprove(e.target.value as GpoApproveMode)}
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs focus:border-blue-500 focus:outline-none"
+                    >
+                      <option value="password">Acesso direto por senha (sem clique)</option>
+                      <option value="password-click">Senha ou aceitar na tela</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={handleDownloadGpo}
+                    className="inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 text-sm font-semibold"
+                  >
+                    <Download className="h-4 w-4" />
+                    Baixar Deploy-RustDesk.ps1
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopy("gpo-script", gpoScript)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-medium hover:border-blue-500"
+                  >
+                    {copiedId === "gpo-script" ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    Copiar Script
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGpoShowPreview((v) => !v)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-medium hover:border-blue-500"
+                  >
+                    <FileCode2 className="h-3.5 w-3.5 text-blue-600" />
+                    {gpoShowPreview ? "Ocultar Script" : "Ver Script"}
+                  </button>
+                </div>
+              </div>
+
+              {/* Right: Security & Deployment steps */}
+              <div className="space-y-3 text-xs">
+                <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 p-3.5 text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
+                  <ShieldAlert className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <div className="font-semibold">Não coloque o script no NETLOGON / SYSVOL</div>
+                    <p>
+                      Usuários comuns conseguem ler o <code className="font-mono">NETLOGON</code> e
+                      veriam a senha fixa. Crie um compartilhamento oculto dedicado (ex:{" "}
+                      <code className="font-mono">\\SERVIDOR\DeployRustDesk$</code>) dando permissão{" "}
+                      <strong>somente</strong> para <strong>Domain Computers</strong> (Leitura e
+                      Execução) e <strong>Domain Admins</strong> (Controle Total), removendo{" "}
+                      <em>Everyone</em>, <em>Users</em> e <em>Authenticated Users</em>.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 p-4 space-y-2 text-slate-700 dark:text-slate-300">
+                  <div className="font-semibold text-sm text-slate-900 dark:text-white">
+                    Como publicar na GPO (Startup Script)
+                  </div>
+                  <ol className="list-decimal list-inside space-y-1.5">
+                    <li>
+                      Baixe o instalador oficial 64-bit (
+                      <code className="font-mono">rustdesk-x.x.x-x86_64.exe</code> ou{" "}
+                      <code className="font-mono">.msi</code>) e renomeie para{" "}
+                      <code className="font-mono">rustdesk.exe</code>.
+                    </li>
+                    <li>
+                      Coloque o instalador e o <code className="font-mono">Deploy-RustDesk.ps1</code>{" "}
+                      na pasta compartilhada <code className="font-mono">DeployRustDesk$</code>.
+                    </li>
+                    <li>
+                      No <code className="font-mono">gpmc.msc</code>:{" "}
+                      <strong>
+                        Configuração do Computador → Políticas → Configurações do Windows → Scripts →
+                        Inicialização → aba Scripts do PowerShell
+                      </strong>{" "}
+                      e aponte para o script UNC. Habilite também{" "}
+                      <em>Sempre aguardar a rede na inicialização</em>.
+                    </li>
+                    <li>
+                      Audite em <code className="font-mono">C:\ProgramData\RustDesk-Deploy\deploy.log</code>{" "}
+                      (idempotente por SHA-256: se alterar a senha no script depois, atualiza os PCs
+                      no próximo boot).
+                    </li>
+                  </ol>
+                </div>
+              </div>
+            </div>
+
+            {gpoShowPreview && (
+              <pre className="max-h-96 overflow-auto rounded-xl bg-slate-950 text-slate-100 p-4 text-xs font-mono whitespace-pre">
+                {gpoScript}
+              </pre>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Detailed Network, Ports & Firewall Guide */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
