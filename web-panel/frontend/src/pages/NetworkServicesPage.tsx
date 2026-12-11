@@ -1815,6 +1815,12 @@ export function NetworkServicesPage() {
                           Copiar
                         </button>
                       </div>
+                      <p className="mt-1.5 text-[11px] text-amber-700 dark:text-amber-300 font-medium">
+                        <strong>Observação:</strong> rode esse comando novamente no servidor sempre
+                        que substituir o <code className="font-mono">.ps1</code> ou o{" "}
+                        <code className="font-mono">.msi</code> por um arquivo novo baixado do
+                        navegador.
+                      </p>
                     </li>
                     <li>
                       No <code className="font-mono">gpmc.msc</code>:{" "}
