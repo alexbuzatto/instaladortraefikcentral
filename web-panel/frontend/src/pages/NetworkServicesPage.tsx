@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Copy,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   FileCode2,
@@ -14,10 +15,12 @@ import {
   Laptop,
   Monitor,
   Network,
+  RefreshCw,
   Router,
   Save,
   ShieldAlert,
   ShieldCheck,
+  Smartphone,
   Terminal,
   Trash2,
   Video,
@@ -32,7 +35,12 @@ import {
   type GpoApproveMode,
   type GpoVerificationMethod,
 } from "../lib/rustdeskGpo";
-import type { NetworkTestResult, PortProbeResult } from "../types";
+import type {
+  NetworkTestResult,
+  PortProbeResult,
+  RustDeskDownloadItem,
+  RustDeskReleasesResponse,
+} from "../types";
 
 type GuideService = "rustdesk" | "go2rtc";
 type FirewallTab = "generic" | "mikrotik" | "linux";
@@ -80,6 +88,10 @@ export function NetworkServicesPage() {
   const [gpoApprove, setGpoApprove] = useState<GpoApproveMode>("password");
   const [gpoShowPreview, setGpoShowPreview] = useState(false);
 
+  // Official RustDesk Releases
+  const [releases, setReleases] = useState<RustDeskReleasesResponse | null>(null);
+  const [loadingReleases, setLoadingReleases] = useState(false);
+
   // Interactive guide state
   const [guideService, setGuideService] = useState<GuideService>("rustdesk");
   const [fwTab, setFwTab] = useState<FirewallTab>("generic");
@@ -111,9 +123,30 @@ export function NetworkServicesPage() {
     }
   }, [notify]);
 
+  const loadReleases = useCallback(
+    async (refresh = false) => {
+      setLoadingReleases(true);
+      try {
+        const res = await api.rustdeskReleases(refresh);
+        setReleases(res);
+      } catch (err) {
+        if (refresh) {
+          notify(
+            err instanceof Error ? err.message : "Não foi possível atualizar os links do RustDesk.",
+            "error"
+          );
+        }
+      } finally {
+        setLoadingReleases(false);
+      }
+    },
+    [notify]
+  );
+
   useEffect(() => {
     void load();
-  }, [load]);
+    void loadReleases(false);
+  }, [load, loadReleases]);
 
   const handleCopy = async (id: string, text: string) => {
     try {
@@ -849,6 +882,153 @@ export function NetworkServicesPage() {
             )}
           </div>
         </div>
+      </div>
+
+      {/* Official RustDesk Client Downloads */}
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
+          <div className="flex items-center gap-2.5">
+            <Download className="h-5 w-5 text-blue-600 dark:text-blue-400" />
+            <div>
+              <h2 className="font-semibold text-base">
+                Download Oficial do Aplicativo RustDesk
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Instaladores oficiais sincronizados automaticamente com o repositório do RustDesk no
+                GitHub (Windows 64/32-bit, macOS, Linux e Android).
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {releases?.live && releases.version && (
+              <Badge variant="green">Versão v{releases.version}</Badge>
+            )}
+            <button
+              type="button"
+              onClick={() => void loadReleases(true)}
+              disabled={loadingReleases}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium hover:border-blue-500 disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 text-blue-600 ${loadingReleases ? "animate-spin" : ""}`}
+              />
+              {loadingReleases ? "Buscando..." : "Atualizar"}
+            </button>
+            <a
+              href={releases?.release_url || "https://github.com/rustdesk/rustdesk/releases/latest"}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium hover:border-blue-500"
+            >
+              <ExternalLink className="h-3.5 w-3.5 text-blue-600" />
+              GitHub Releases
+            </a>
+          </div>
+        </div>
+
+        {loadingReleases && !releases ? (
+          <div className="text-xs text-slate-500">
+            Consultando última versão oficial do RustDesk no GitHub...
+          </div>
+        ) : releases?.live && releases.downloads.length > 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {(
+              [
+                {
+                  key: "windows",
+                  title: "Windows (64-bit e 32-bit x86)",
+                  icon: Monitor,
+                },
+                {
+                  key: "macos",
+                  title: "macOS (Apple Silicon & Intel)",
+                  icon: Laptop,
+                },
+                {
+                  key: "linux",
+                  title: "Linux (.deb / .rpm / AppImage)",
+                  icon: Terminal,
+                },
+                {
+                  key: "android",
+                  title: "Android (.apk)",
+                  icon: Smartphone,
+                },
+              ] as const
+            ).map((group) => {
+              const items: RustDeskDownloadItem[] = releases.downloads.filter(
+                (d) => d.platform === group.key
+              );
+              if (items.length === 0) return null;
+              const Icon = group.icon;
+              return (
+                <div
+                  key={group.key}
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-4 space-y-3"
+                >
+                  <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
+                    <Icon className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+                    {group.title}
+                  </div>
+                  <div className="space-y-2">
+                    {items.map((item) => (
+                      <a
+                        key={item.id}
+                        href={item.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2.5 text-xs hover:border-blue-500 hover:bg-blue-50/40 dark:hover:bg-blue-950/30 transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-900 dark:text-slate-100">
+                            {item.label}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                            {item.note} • <span className="font-mono">{item.filename}</span>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0 text-blue-600 dark:text-blue-400 font-semibold">
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400 font-normal">
+                            {item.size_mb} MB
+                          </span>
+                          <Download className="h-4 w-4" />
+                        </div>
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 p-4 text-xs text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-3">
+            <span>
+              {releases?.error ||
+                "Não foi possível carregar os links automáticos no momento. Acesse diretamente:"}
+            </span>
+            <div className="flex items-center gap-2">
+              <a
+                href={releases?.release_url || "https://github.com/rustdesk/rustdesk/releases/latest"}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 text-white px-3 py-1.5 font-semibold hover:bg-blue-700"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                GitHub Releases
+              </a>
+              <a
+                href={releases?.website_url || "https://rustdesk.com/download"}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 font-medium hover:border-blue-500"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                rustdesk.com/download
+              </a>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* GPO Windows / Active Directory Automation */}

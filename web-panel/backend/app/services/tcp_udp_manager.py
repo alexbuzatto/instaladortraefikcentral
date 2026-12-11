@@ -8,7 +8,10 @@ from pathlib import Path
 import re
 import shutil
 import socket
+import time
 from typing import Any
+import urllib.error
+import urllib.request
 
 from app.config import settings
 from app.services import docker_manager
@@ -744,3 +747,170 @@ def test_go2rtc_connectivity(
         "external": external,
         "hints": hints,
     }
+
+
+_RELEASES_TTL_SECONDS = 3600
+_RELEASES_CACHE: dict[str, Any] = {"fetched_at": 0.0, "data": None}
+_GITHUB_LATEST_RELEASE_URL = "https://api.github.com/repos/rustdesk/rustdesk/releases/latest"
+_RELEASES_PAGE_URL = "https://github.com/rustdesk/rustdesk/releases/latest"
+_WEBSITE_DOWNLOAD_URL = "https://rustdesk.com/download"
+
+
+def _fetch_github_latest_release() -> dict[str, Any]:
+    req = urllib.request.Request(
+        _GITHUB_LATEST_RELEASE_URL,
+        headers={
+            "User-Agent": "traefik-central-panel",
+            "Accept": "application/vnd.github+json",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=6) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _match_rustdesk_release_assets(assets: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    by_name = {
+        str(a.get("name") or ""): a
+        for a in assets
+        if isinstance(a, dict) and a.get("name") and a.get("browser_download_url")
+    }
+
+    specs = [
+        (
+            "windows_x64_exe",
+            "windows",
+            "Windows 64-bit (.exe)",
+            "Recomendado / GPO",
+            lambda n: n.endswith("-x86_64.exe"),
+        ),
+        (
+            "windows_x64_msi",
+            "windows",
+            "Windows 64-bit (.msi)",
+            "Instalador MSI / GPO",
+            lambda n: n.endswith("-x86_64.msi"),
+        ),
+        (
+            "windows_x86_exe",
+            "windows",
+            "Windows 32-bit x86 (.exe)",
+            "PCs 32-bit",
+            lambda n: n.endswith("-x86-sciter.exe") or n.endswith("-x86.exe"),
+        ),
+        (
+            "windows_arm64_exe",
+            "windows",
+            "Windows ARM64 (.exe)",
+            "Snapdragon / ARM",
+            lambda n: n.endswith("-aarch64.exe"),
+        ),
+        (
+            "macos_arm64",
+            "macos",
+            "macOS Apple Silicon",
+            "M1 / M2 / M3 / M4",
+            lambda n: n.endswith("-aarch64.dmg"),
+        ),
+        (
+            "macos_x64",
+            "macos",
+            "macOS Intel",
+            "x86_64 (.dmg)",
+            lambda n: n.endswith("-x86_64.dmg"),
+        ),
+        (
+            "linux_deb_x64",
+            "linux",
+            "Ubuntu / Debian (.deb)",
+            "64-bit x86_64",
+            lambda n: n.endswith("-x86_64.deb") and "-sciter" not in n,
+        ),
+        (
+            "linux_rpm_x64",
+            "linux",
+            "Fedora / RHEL (.rpm)",
+            "64-bit x86_64",
+            lambda n: (n.endswith(".x86_64.rpm") or n.endswith("-x86_64.rpm")) and "-suse" not in n,
+        ),
+        (
+            "linux_appimage_x64",
+            "linux",
+            "Linux Universal (.AppImage)",
+            "64-bit portátil",
+            lambda n: n.endswith("-x86_64.AppImage"),
+        ),
+        (
+            "android_universal",
+            "android",
+            "Android Universal (.apk)",
+            "Todos os aparelhos",
+            lambda n: n.endswith("-universal-signed.apk"),
+        ),
+        (
+            "android_arm64",
+            "android",
+            "Android 64-bit (.apk)",
+            "Mais leve (ARM64)",
+            lambda n: n.endswith("-aarch64-signed.apk"),
+        ),
+    ]
+
+    downloads: list[dict[str, Any]] = []
+    for item_id, platform_name, label, note, matcher in specs:
+        matched = next((a for name, a in by_name.items() if matcher(name)), None)
+        if not matched:
+            continue
+        size_bytes = int(matched.get("size") or 0)
+        downloads.append(
+            {
+                "id": item_id,
+                "platform": platform_name,
+                "label": label,
+                "note": note,
+                "filename": str(matched["name"]),
+                "url": str(matched["browser_download_url"]),
+                "size_mb": round(size_bytes / (1024 * 1024), 1),
+            }
+        )
+    return downloads
+
+
+def get_rustdesk_releases(force_refresh: bool = False) -> dict[str, Any]:
+    """Fetch latest official RustDesk client downloads from GitHub with 1-hour cache."""
+    now = time.time()
+    cached = _RELEASES_CACHE.get("data")
+    fetched_at = float(_RELEASES_CACHE.get("fetched_at") or 0.0)
+    if (
+        not force_refresh
+        and isinstance(cached, dict)
+        and (now - fetched_at) < _RELEASES_TTL_SECONDS
+    ):
+        return cached
+
+    try:
+        release = _fetch_github_latest_release()
+        raw_tag = str(release.get("tag_name") or "").strip()
+        version = raw_tag.lstrip("vV") if raw_tag else None
+        downloads = _match_rustdesk_release_assets(list(release.get("assets") or []))
+        result: dict[str, Any] = {
+            "live": True,
+            "version": version,
+            "published_at": release.get("published_at"),
+            "release_url": str(release.get("html_url") or _RELEASES_PAGE_URL),
+            "website_url": _WEBSITE_DOWNLOAD_URL,
+            "downloads": downloads,
+            "error": None,
+        }
+        _RELEASES_CACHE["fetched_at"] = now
+        _RELEASES_CACHE["data"] = result
+        return result
+    except (OSError, urllib.error.URLError, json.JSONDecodeError, ValueError):
+        return {
+            "live": False,
+            "version": None,
+            "published_at": None,
+            "release_url": _RELEASES_PAGE_URL,
+            "website_url": _WEBSITE_DOWNLOAD_URL,
+            "downloads": [],
+            "error": "Não foi possível consultar a última versão no GitHub no momento.",
+        }

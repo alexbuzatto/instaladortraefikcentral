@@ -212,3 +212,84 @@ def test_rustdesk_client_config_and_live_connectivity_probe(isolated_env, monkey
         assert len(body["external"]) == 6
         assert all(p["ok"] for p in body["internal"])
         assert all(p["ok"] for p in body["external"])
+
+
+def test_rustdesk_releases_parser_and_endpoint(isolated_env, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    tcp_udp_manager._RELEASES_CACHE["fetched_at"] = 0.0
+    tcp_udp_manager._RELEASES_CACHE["data"] = None
+
+    sample_assets = [
+        "rustdesk-1.5.5-x86_64.exe",
+        "rustdesk-1.5.5-x86_64.msi",
+        "rustdesk-1.5.5-x86-sciter.exe",
+        "rustdesk-1.5.5-aarch64.exe",
+        "rustdesk-1.5.5-aarch64.dmg",
+        "rustdesk-1.5.5-x86_64.dmg",
+        "rustdesk-1.5.5-x86_64-sciter.deb",
+        "rustdesk-1.5.5-x86_64.deb",
+        "rustdesk-1.5.5-0.x86_64-suse.rpm",
+        "rustdesk-1.5.5-0.x86_64.rpm",
+        "rustdesk-1.5.5-x86_64.AppImage",
+        "rustdesk-1.5.5-universal-signed.apk",
+        "rustdesk-1.5.5-aarch64-signed.apk",
+    ]
+    fake_release = {
+        "tag_name": "1.5.5",
+        "published_at": "2026-12-08T11:40:02Z",
+        "html_url": "https://github.com/rustdesk/rustdesk/releases/tag/1.5.5",
+        "assets": [
+            {
+                "name": name,
+                "size": 26_214_400,
+                "browser_download_url": f"https://github.com/rustdesk/rustdesk/releases/download/1.5.5/{name}",
+            }
+            for name in sample_assets
+        ],
+    }
+    monkeypatch.setattr(tcp_udp_manager, "_fetch_github_latest_release", lambda: fake_release)
+
+    with TestClient(app) as client:
+        setup_res = client.post(
+            "/api/auth/setup",
+            json={"username": "master", "full_name": "Master", "password": "MasterPassword123"},
+        )
+        hdr = {"Authorization": f"Bearer {setup_res.json()['token']}"}
+
+        res = client.get("/api/services/rustdesk/releases", headers=hdr)
+        assert res.status_code == 200
+        data = res.json()
+        assert data["live"] is True
+        assert data["version"] == "1.5.5"
+        by_id = {d["id"]: d for d in data["downloads"]}
+        assert set(by_id.keys()) == {
+            "windows_x64_exe",
+            "windows_x64_msi",
+            "windows_x86_exe",
+            "windows_arm64_exe",
+            "macos_arm64",
+            "macos_x64",
+            "linux_deb_x64",
+            "linux_rpm_x64",
+            "linux_appimage_x64",
+            "android_universal",
+            "android_arm64",
+        }
+        assert by_id["linux_deb_x64"]["filename"] == "rustdesk-1.5.5-x86_64.deb"
+        assert by_id["linux_rpm_x64"]["filename"] == "rustdesk-1.5.5-0.x86_64.rpm"
+        assert by_id["windows_x86_exe"]["filename"] == "rustdesk-1.5.5-x86-sciter.exe"
+        assert by_id["windows_x64_exe"]["size_mb"] == 25.0
+
+        # Verify fallback on GitHub error when forced refresh fails
+        def failing_fetch():
+            raise OSError("network unreachable")
+
+        monkeypatch.setattr(tcp_udp_manager, "_fetch_github_latest_release", failing_fetch)
+        err_res = client.get("/api/services/rustdesk/releases?refresh=true", headers=hdr)
+        assert err_res.status_code == 200
+        err_data = err_res.json()
+        assert err_data["live"] is False
+        assert err_data["downloads"] == []
+        assert err_data["release_url"].endswith("/releases/latest")

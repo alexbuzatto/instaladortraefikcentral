@@ -97,6 +97,26 @@ export interface RustDeskClientConfig {
   cli_command: string;
 }
 
+export interface RustDeskDownloadItem {
+  id: string;
+  platform: "windows" | "macos" | "linux" | "android";
+  label: string;
+  note: string;
+  filename: string;
+  url: string;
+  size_mb: number;
+}
+
+export interface RustDeskReleasesResponse {
+  live: boolean;
+  version: string | null;
+  published_at: string | null;
+  release_url: string;
+  website_url: string;
+  downloads: RustDeskDownloadItem[];
+  error: string | null;
+}
+
 export interface PortProbeResult {
   port: number;
   protocol: "tcp" | "udp";

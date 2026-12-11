@@ -10,6 +10,7 @@ import type {
   NetworkTestResult,
   RustDeskClientConfig,
   RustDeskConfig,
+  RustDeskReleasesResponse,
   ServerPermission,
   SslStatusResponse,
   User,
@@ -182,6 +183,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  rustdeskReleases: (refresh = false) =>
+    request<RustDeskReleasesResponse>(
+      `/api/services/rustdesk/releases?refresh=${refresh ? "true" : "false"}`
+    ),
   testGo2Rtc: (payload: {
     ip: string;
     public_port: number;
