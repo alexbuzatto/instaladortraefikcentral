@@ -34,6 +34,7 @@ export interface DestinationServer {
   url: string;
   domains: string[];
   base_domains: string[];
+  custom_base_domains?: string[];
   tls_domains: string[];
   permissions: ServerPermissionsFlags;
 }

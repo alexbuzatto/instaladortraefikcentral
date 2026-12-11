@@ -260,3 +260,58 @@ def test_login_by_email_case_insensitive_and_remember_me(isolated_env):
         assert "Max-Age=86400" in cookie_short
         payload_short = decode_access_token(res_short.json()["token"])
         assert payload_short["exp"] - payload_short["iat"] == 24 * 3600
+
+
+def test_custom_base_domains_combobox_only_not_in_servers_yml(isolated_env):
+    from pathlib import Path
+
+    with TestClient(app) as client:
+        setup_res = client.post(
+            "/api/auth/setup",
+            json={"username": "master", "full_name": "Master", "password": "MasterPassword123"},
+        )
+        hdr = {"Authorization": f"Bearer {setup_res.json()['token']}"}
+
+        assert (
+            client.post(
+                "/api/servers",
+                headers=hdr,
+                json={
+                    "name": "srv-riquest",
+                    "ip": "192.168.25.103",
+                    "port": 443,
+                    "domains": ["painel.riquest.com.br"],
+                },
+            ).status_code
+            == 201
+        )
+
+        # Add custom base domain -> ONLY appears in base_domains / custom_base_domains
+        add_bd = client.post(
+            "/api/servers/srv-riquest/base-domains",
+            headers=hdr,
+            json={"base_domain": "novodominio.com.br"},
+        )
+        assert add_bd.status_code == 200
+        body = add_bd.json()
+        assert body["added"] is True
+        assert body["base_domain"] == "novodominio.com.br"
+        srv = body["server"]
+        assert "novodominio.com.br" in srv["base_domains"]
+        assert "novodominio.com.br" in srv["custom_base_domains"]
+        assert "novodominio.com.br" not in srv["domains"]
+        assert "novodominio.com.br" not in srv["tls_domains"]
+
+        # servers.yml must NOT contain novodominio.com.br
+        servers_yml = Path(isolated_env["traefik_dir"]) / "dynamic-config" / "servers.yml"
+        assert "novodominio.com.br" not in servers_yml.read_text(encoding="utf-8")
+
+        # Remove custom base domain
+        del_bd = client.delete(
+            "/api/servers/srv-riquest/base-domains/novodominio.com.br",
+            headers=hdr,
+        )
+        assert del_bd.status_code == 200
+        srv_after = del_bd.json()["server"]
+        assert "novodominio.com.br" not in srv_after["base_domains"]
+        assert "novodominio.com.br" not in srv_after["custom_base_domains"]

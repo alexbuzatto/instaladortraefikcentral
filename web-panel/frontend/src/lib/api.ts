@@ -104,6 +104,19 @@ export const api = {
       `/api/servers/${encodeURIComponent(serverName)}/domains/${encodeURIComponent(domain)}`,
       { method: "DELETE" }
     ),
+  addBaseDomain: (serverName: string, baseDomain: string) =>
+    request<{ server: DestinationServer; base_domain: string; added: boolean }>(
+      `/api/servers/${encodeURIComponent(serverName)}/base-domains`,
+      {
+        method: "POST",
+        body: JSON.stringify({ base_domain: baseDomain }),
+      }
+    ),
+  removeBaseDomain: (serverName: string, baseDomain: string) =>
+    request<{ server: DestinationServer; removed_base_domain: string }>(
+      `/api/servers/${encodeURIComponent(serverName)}/base-domains/${encodeURIComponent(baseDomain)}`,
+      { method: "DELETE" }
+    ),
   checkDns: (domains: string[]) =>
     request<{ results: DnsCheckResult[] }>("/api/servers/check-dns", {
       method: "POST",

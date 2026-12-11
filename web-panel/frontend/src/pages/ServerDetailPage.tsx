@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, CheckCircle2, Globe, Plus, Search, ShieldCheck, Trash2, AlertTriangle } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Globe, Plus, Search, ShieldCheck, Trash2, AlertTriangle, X } from "lucide-react";
 import { Badge } from "../components/Badge";
 import { Modal } from "../components/Modal";
 import { useToast } from "../contexts/ToastContext";
@@ -20,10 +20,14 @@ export function ServerDetailPage() {
   const [selectedBase, setSelectedBase] = useState("");
   const [customBase, setCustomBase] = useState("");
   const [subdomains, setSubdomains] = useState("");
-  const [includeApex, setIncludeApex] = useState(false);
   const [dnsPreview, setDnsPreview] = useState<DnsCheckResult[] | null>(null);
   const [checkingDns, setCheckingDns] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  // Add custom base domain modal (combobox only; never goes to servers.yml / SSL)
+  const [baseOpen, setBaseOpen] = useState(false);
+  const [newBaseDomain, setNewBaseDomain] = useState("");
+  const [savingBase, setSavingBase] = useState(false);
 
   const load = useCallback(async () => {
     if (!serverName) return;
@@ -47,22 +51,16 @@ export function ServerDetailPage() {
     void load();
   }, [load]);
 
-  const getCurrentBase = (): string => {
-    return selectedBase === "__custom__"
-      ? customBase.trim().toLowerCase().replace(/^\.+/, "").replace(/\.+$/, "")
-      : selectedBase.trim().toLowerCase().replace(/^\.+/, "").replace(/\.+$/, "");
-  };
-
   const buildCandidateDomains = (): string[] => {
-    const base = getCurrentBase();
+    const base =
+      selectedBase === "__custom__"
+        ? customBase.trim().toLowerCase().replace(/^\.+/, "").replace(/\.+$/, "")
+        : selectedBase.trim().toLowerCase().replace(/^\.+/, "").replace(/\.+$/, "");
     const subs = subdomains
       .split(/[\s,;]+/)
       .map((s) => s.trim().toLowerCase().replace(/^\.+/, "").replace(/\.+$/, ""))
       .filter(Boolean);
     const result = subs.map((s) => (s.includes(".") ? s : base ? `${s}.${base}` : s));
-    if (base && (subs.length === 0 || includeApex)) {
-      result.unshift(base);
-    }
     return Array.from(new Set(result)).filter((d) => d.includes("."));
   };
 
@@ -85,7 +83,7 @@ export function ServerDetailPage() {
     if (!server) return;
     const candidates = buildCandidateDomains();
     if (candidates.length === 0) {
-      notify("Informe o domínio principal ou pelo menos um subdomínio.", "error");
+      notify("Informe pelo menos um subdomínio.", "error");
       return;
     }
     setSaving(true);
@@ -104,12 +102,48 @@ export function ServerDetailPage() {
       }
       setAddOpen(false);
       setSubdomains("");
-      setIncludeApex(false);
       setDnsPreview(null);
     } catch (err) {
       notify(err instanceof Error ? err.message : "Erro ao adicionar domínios.", "error");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleAddBaseDomain = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!server) return;
+    setSavingBase(true);
+    try {
+      const res = await api.addBaseDomain(server.name, newBaseDomain);
+      setServer(res.server);
+      setSelectedBase(res.base_domain);
+      setNewBaseDomain("");
+      setBaseOpen(false);
+      notify(
+        res.added
+          ? `Domínio base '.${res.base_domain}' cadastrado para o combobox.`
+          : `Domínio base '.${res.base_domain}' já está disponível no combobox.`
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Erro ao cadastrar domínio base.", "error");
+    } finally {
+      setSavingBase(false);
+    }
+  };
+
+  const handleRemoveBaseDomain = async (baseDom: string) => {
+    if (!server) return;
+    if (!window.confirm(`Remover o domínio base '.${baseDom}' do seletor deste servidor?`)) return;
+    try {
+      const res = await api.removeBaseDomain(server.name, baseDom);
+      setServer(res.server);
+      if (selectedBase === baseDom) {
+        setSelectedBase(res.server.base_domains[0] || "__custom__");
+      }
+      notify(`Domínio base '.${baseDom}' removido do seletor.`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Erro ao remover domínio base.", "error");
     }
   };
 
@@ -152,18 +186,66 @@ export function ServerDetailPage() {
         </div>
 
         {server.permissions.can_add_domains && (
-          <button
-            onClick={() => {
-              setDnsPreview(null);
-              setIncludeApex(false);
-              setAddOpen(true);
-            }}
-            className="inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 text-sm font-semibold shadow-sm shadow-blue-600/25"
-          >
-            <Plus className="h-4 w-4" />
-            Adicionar Domínios
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => {
+                setNewBaseDomain("");
+                setBaseOpen(true);
+              }}
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-blue-500 px-3.5 py-2.5 text-sm font-medium"
+            >
+              <Plus className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+              Cadastrar Domínio Base
+            </button>
+            <button
+              onClick={() => {
+                setDnsPreview(null);
+                setAddOpen(true);
+              }}
+              className="inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 text-sm font-semibold shadow-sm shadow-blue-600/25"
+            >
+              <Plus className="h-4 w-4" />
+              Adicionar Domínios
+            </button>
+          </div>
         )}
+      </div>
+
+      {/* Base domains selector list (combobox only; never written to servers.yml/SSL) */}
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+            Domínios base (combobox):
+          </span>
+          {server.base_domains.length === 0 ? (
+            <span className="text-xs text-slate-400">Nenhum cadastrado ainda</span>
+          ) : (
+            server.base_domains.map((b) => {
+              const isCustom = (server.custom_base_domains || []).includes(b);
+              return (
+                <span
+                  key={b}
+                  className="inline-flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-xs font-mono"
+                >
+                  .{b}
+                  {isCustom && server.permissions.can_remove_domains && (
+                    <button
+                      type="button"
+                      onClick={() => void handleRemoveBaseDomain(b)}
+                      title={`Remover domínio base '.${b}'`}
+                      className="text-slate-400 hover:text-rose-500 ml-0.5"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </span>
+              );
+            })
+          )}
+        </div>
+        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+          Usados apenas no seletor ao adicionar subdomínios (não vão para SSL).
+        </span>
       </div>
 
       <div className="relative">
@@ -258,9 +340,10 @@ export function ServerDetailPage() {
 
           <div>
             <label className="block text-sm font-medium mb-1">
-              Subdomínios (opcional — separados por espaço ou vírgula)
+              Subdomínios (separados por espaço ou vírgula)
             </label>
             <textarea
+              required
               rows={3}
               placeholder="painel api n8n typebot"
               value={subdomains}
@@ -270,23 +353,6 @@ export function ServerDetailPage() {
               }}
               className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
             />
-            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-              Deixe em branco para cadastrar apenas o domínio principal (ex: outrodominio.com.br).
-            </p>
-            {subdomains.trim() !== "" && getCurrentBase() && (
-              <label className="mt-2 flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={includeApex}
-                  onChange={(e) => {
-                    setIncludeApex(e.target.checked);
-                    setDnsPreview(null);
-                  }}
-                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                />
-                Incluir também o domínio principal ({getCurrentBase()})
-              </label>
-            )}
             {buildCandidateDomains().length > 0 && (
               <div className="mt-2 text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1">
                 <span>Será adicionado:</span>
@@ -306,7 +372,7 @@ export function ServerDetailPage() {
             <button
               type="button"
               onClick={() => void handleCheckDns()}
-              disabled={buildCandidateDomains().length === 0 || checkingDns}
+              disabled={!subdomains.trim() || checkingDns}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium hover:border-blue-500 disabled:opacity-50"
             >
               {checkingDns ? "Verificando DNS..." : "Pré-verificar DNS antes de salvar"}
@@ -346,6 +412,44 @@ export function ServerDetailPage() {
               className="rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white px-4 py-2 text-sm font-medium"
             >
               {saving ? "Salvando..." : "Adicionar Domínios"}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={baseOpen}
+        title={`Cadastrar domínio base em ${server.name}`}
+        subtitle="Fica disponível apenas no combobox para adicionar subdomínios — não vai para servers.yml nem gera certificado SSL."
+        onClose={() => setBaseOpen(false)}
+      >
+        <form onSubmit={handleAddBaseDomain} className="space-y-4">
+          <div>
+            <label className="block text-sm font-medium mb-1">Domínio base</label>
+            <input
+              type="text"
+              required
+              autoFocus
+              placeholder="ex: outrodominio.com.br"
+              value={newBaseDomain}
+              onChange={(e) => setNewBaseDomain(e.target.value)}
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setBaseOpen(false)}
+              className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 text-sm font-medium"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={savingBase}
+              className="rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white px-4 py-2 text-sm font-medium"
+            >
+              {savingBase ? "Salvando..." : "Salvar Domínio Base"}
             </button>
           </div>
         </form>

@@ -71,3 +71,15 @@ class AuditLog(Base):
     details: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
     backup_file: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, index=True)
+
+
+class ServerBaseDomain(Base):
+    """Custom base domains registered per server for UI combobox selection only."""
+
+    __tablename__ = "server_base_domains"
+    __table_args__ = (UniqueConstraint("server_name", "base_domain", name="uq_server_base_domain"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    server_name: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    base_domain: Mapped[str] = mapped_column(String(253), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)

@@ -24,7 +24,6 @@ export function ServersPage() {
   const [port, setPort] = useState("443");
   const [baseDomain, setBaseDomain] = useState("");
   const [subdomains, setSubdomains] = useState("");
-  const [includeApex, setIncludeApex] = useState(false);
   const [testingConn, setTestingConn] = useState(false);
   const [connStatus, setConnStatus] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -78,13 +77,9 @@ export function ServersPage() {
       .map((s) => s.trim().toLowerCase().replace(/^\.+/, "").replace(/\.+$/, ""))
       .filter(Boolean);
 
-    const rawDomains = subs.map((s) => (s.includes(".") ? s : cleanBase ? `${s}.${cleanBase}` : s));
-    if (cleanBase && (subs.length === 0 || includeApex)) {
-      rawDomains.unshift(cleanBase);
-    }
-    const domains = Array.from(new Set(rawDomains)).filter((d) => d.includes("."));
+    const domains = subs.map((s) => (s.includes(".") ? s : `${s}.${cleanBase}`));
     if (domains.length === 0) {
-      notify("Informe o domínio principal ou pelo menos um subdomínio.", "error");
+      notify("Informe pelo menos um subdomínio.", "error");
       return;
     }
 
@@ -110,7 +105,6 @@ export function ServersPage() {
       setPort("443");
       setBaseDomain("");
       setSubdomains("");
-      setIncludeApex(false);
       setConnStatus(null);
       await load();
     } catch (err) {
@@ -315,30 +309,16 @@ export function ServersPage() {
 
           <div>
             <label className="block text-sm font-medium mb-1">
-              Subdomínios (opcional — separados por espaço ou vírgula)
+              Subdomínios (separados por espaço ou vírgula)
             </label>
             <textarea
+              required
               rows={3}
               placeholder="painel api n8n"
               value={subdomains}
               onChange={(e) => setSubdomains(e.target.value)}
               className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
             />
-            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-              Deixe em branco para cadastrar apenas o domínio principal (ex: empresa.com.br).
-            </p>
-            {subdomains.trim() !== "" && baseDomain.trim() !== "" && (
-              <label className="mt-2 flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={includeApex}
-                  onChange={(e) => setIncludeApex(e.target.checked)}
-                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                />
-                Incluir também o domínio principal (
-                {baseDomain.trim().toLowerCase().replace(/^\.+/, "").replace(/\.+$/, "")})
-              </label>
-            )}
           </div>
 
           <div className="flex justify-end gap-2 pt-2">

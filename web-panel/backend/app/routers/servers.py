@@ -4,9 +4,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import User, UserServerPermission
+from app.models import ServerBaseDomain, User, UserServerPermission
 from app.schemas import (
     AddDomainsRequest,
+    BaseDomainRequest,
     CheckDnsRequest,
     ServerCreateRequest,
     TestConnectionRequest,
@@ -24,6 +25,23 @@ from app.services.audit_service import log_action
 router = APIRouter(prefix="/api/servers", tags=["servers"])
 
 
+def _enrich_server(db: Session, user: User, srv: dict) -> dict:
+    """Attach merged base_domains, custom_base_domains, and RBAC flags."""
+    rows = (
+        db.query(ServerBaseDomain)
+        .filter(ServerBaseDomain.server_name == srv["name"])
+        .all()
+    )
+    custom_bases = sorted({r.base_domain for r in rows})
+    merged_bases = sorted(set(srv.get("base_domains", [])) | set(custom_bases))
+    return {
+        **srv,
+        "base_domains": merged_bases,
+        "custom_base_domains": custom_bases,
+        "permissions": get_server_permission_flags(db, user, srv["name"]),
+    }
+
+
 @router.get("")
 def list_servers(
     current_user: User = Depends(get_current_user),
@@ -34,15 +52,7 @@ def list_servers(
     servers = servers_manager.list_servers()
     if allowed is not None:
         servers = [s for s in servers if s["name"] in allowed]
-    return {
-        "items": [
-            {
-                **srv,
-                "permissions": get_server_permission_flags(db, current_user, srv["name"]),
-            }
-            for srv in servers
-        ]
-    }
+    return {"items": [_enrich_server(db, current_user, srv) for srv in servers]}
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -72,10 +82,7 @@ def create_server(
     )
     srv = result["server"]
     return {
-        "server": {
-            **srv,
-            "permissions": get_server_permission_flags(db, admin, srv["name"]),
-        },
+        "server": _enrich_server(db, admin, srv),
         "dns_warnings": result["dns_warnings"],
         "backup_file": result["backup_file"],
     }
@@ -114,12 +121,7 @@ def get_server(
     srv = servers_manager.get_server(server_name)
     if not srv:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Servidor não encontrado.")
-    return {
-        "server": {
-            **srv,
-            "permissions": get_server_permission_flags(db, current_user, server_name),
-        }
-    }
+    return {"server": _enrich_server(db, current_user, srv)}
 
 
 @router.delete("/{server_name}")
@@ -136,6 +138,9 @@ def delete_server(
 
     db.query(UserServerPermission).filter(
         UserServerPermission.server_name == server_name
+    ).delete()
+    db.query(ServerBaseDomain).filter(
+        ServerBaseDomain.server_name == server_name
     ).delete()
     db.commit()
 
@@ -176,10 +181,7 @@ def add_domains(
         )
     srv = result["server"]
     return {
-        "server": {
-            **srv,
-            "permissions": get_server_permission_flags(db, current_user, server_name),
-        },
+        "server": _enrich_server(db, current_user, srv),
         "added": result["added"],
         "skipped": result["skipped"],
         "dns_warnings": result["dns_warnings"],
@@ -213,10 +215,93 @@ def delete_domain(
     )
     srv = result["server"]
     return {
-        "server": {
-            **srv,
-            "permissions": get_server_permission_flags(db, current_user, server_name),
-        },
+        "server": _enrich_server(db, current_user, srv),
         "removed_domain": result["removed_domain"],
         "backup_file": result["backup_file"],
+    }
+
+
+@router.post("/{server_name}/base-domains")
+def add_base_domain(
+    server_name: str,
+    body: BaseDomainRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Register a custom base domain for combobox selection only (not in servers.yml)."""
+    check_server_permission(db, current_user, server_name, "add")
+    srv = servers_manager.get_server(server_name)
+    if not srv:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Servidor não encontrado.")
+    try:
+        clean = servers_manager.normalize_domain(body.base_domain.strip().lstrip("."))
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    existing = (
+        db.query(ServerBaseDomain)
+        .filter(
+            ServerBaseDomain.server_name == server_name,
+            ServerBaseDomain.base_domain == clean,
+        )
+        .first()
+    )
+    added = False
+    if not existing:
+        db.add(ServerBaseDomain(server_name=server_name, base_domain=clean))
+        db.commit()
+        added = True
+        log_action(
+            db,
+            current_user,
+            "base_domain.add",
+            target=server_name,
+            details={"base_domain": clean},
+        )
+
+    return {
+        "server": _enrich_server(db, current_user, srv),
+        "base_domain": clean,
+        "added": added,
+    }
+
+
+@router.delete("/{server_name}/base-domains/{base_domain}")
+def delete_base_domain(
+    server_name: str,
+    base_domain: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Remove a custom base domain from the server's combobox list."""
+    check_server_permission(db, current_user, server_name, "remove")
+    srv = servers_manager.get_server(server_name)
+    if not srv:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Servidor não encontrado.")
+    clean = base_domain.strip().lower().lstrip(".").rstrip(".")
+    row = (
+        db.query(ServerBaseDomain)
+        .filter(
+            ServerBaseDomain.server_name == server_name,
+            ServerBaseDomain.base_domain == clean,
+        )
+        .first()
+    )
+    if not row:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Domínio base customizado não encontrado.",
+        )
+    db.delete(row)
+    db.commit()
+    log_action(
+        db,
+        current_user,
+        "base_domain.remove",
+        target=server_name,
+        details={"base_domain": clean},
+    )
+    return {
+        "server": _enrich_server(db, current_user, srv),
+        "removed_base_domain": clean,
     }

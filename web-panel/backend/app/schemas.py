@@ -136,6 +136,12 @@ class AddDomainsRequest(BaseModel):
         return cleaned
 
 
+class BaseDomainRequest(BaseModel):
+    """Register a custom base domain for combobox selection only."""
+
+    base_domain: str = Field(..., min_length=3, max_length=253)
+
+
 class CheckDnsRequest(BaseModel):
     """Pre-flight DNS check request."""
 
