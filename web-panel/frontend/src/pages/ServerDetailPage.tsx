@@ -20,6 +20,7 @@ export function ServerDetailPage() {
   const [selectedBase, setSelectedBase] = useState("");
   const [customBase, setCustomBase] = useState("");
   const [subdomains, setSubdomains] = useState("");
+  const [includeApex, setIncludeApex] = useState(false);
   const [dnsPreview, setDnsPreview] = useState<DnsCheckResult[] | null>(null);
   const [checkingDns, setCheckingDns] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -46,16 +47,23 @@ export function ServerDetailPage() {
     void load();
   }, [load]);
 
+  const getCurrentBase = (): string => {
+    return selectedBase === "__custom__"
+      ? customBase.trim().toLowerCase().replace(/^\.+/, "").replace(/\.+$/, "")
+      : selectedBase.trim().toLowerCase().replace(/^\.+/, "").replace(/\.+$/, "");
+  };
+
   const buildCandidateDomains = (): string[] => {
-    const base =
-      selectedBase === "__custom__"
-        ? customBase.trim().toLowerCase().replace(/^\.+/, "")
-        : selectedBase;
+    const base = getCurrentBase();
     const subs = subdomains
       .split(/[\s,;]+/)
-      .map((s) => s.trim().toLowerCase().replace(/\.+$/, ""))
+      .map((s) => s.trim().toLowerCase().replace(/^\.+/, "").replace(/\.+$/, ""))
       .filter(Boolean);
-    return subs.map((s) => (s.includes(".") ? s : `${s}.${base}`));
+    const result = subs.map((s) => (s.includes(".") ? s : base ? `${s}.${base}` : s));
+    if (base && (subs.length === 0 || includeApex)) {
+      result.unshift(base);
+    }
+    return Array.from(new Set(result)).filter((d) => d.includes("."));
   };
 
   const handleCheckDns = async () => {
@@ -77,7 +85,7 @@ export function ServerDetailPage() {
     if (!server) return;
     const candidates = buildCandidateDomains();
     if (candidates.length === 0) {
-      notify("Informe pelo menos um subdomínio.", "error");
+      notify("Informe o domínio principal ou pelo menos um subdomínio.", "error");
       return;
     }
     setSaving(true);
@@ -96,6 +104,7 @@ export function ServerDetailPage() {
       }
       setAddOpen(false);
       setSubdomains("");
+      setIncludeApex(false);
       setDnsPreview(null);
     } catch (err) {
       notify(err instanceof Error ? err.message : "Erro ao adicionar domínios.", "error");
@@ -146,6 +155,7 @@ export function ServerDetailPage() {
           <button
             onClick={() => {
               setDnsPreview(null);
+              setIncludeApex(false);
               setAddOpen(true);
             }}
             className="inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 text-sm font-semibold shadow-sm shadow-blue-600/25"
@@ -214,7 +224,10 @@ export function ServerDetailPage() {
             <label className="block text-sm font-medium mb-1">Domínio base</label>
             <select
               value={selectedBase}
-              onChange={(e) => setSelectedBase(e.target.value)}
+              onChange={(e) => {
+                setSelectedBase(e.target.value);
+                setDnsPreview(null);
+              }}
               className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
             >
               {server.base_domains.map((b) => (
@@ -234,7 +247,10 @@ export function ServerDetailPage() {
                 required
                 placeholder="outrodominio.com.br"
                 value={customBase}
-                onChange={(e) => setCustomBase(e.target.value)}
+                onChange={(e) => {
+                  setCustomBase(e.target.value);
+                  setDnsPreview(null);
+                }}
                 className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
               />
             </div>
@@ -242,10 +258,9 @@ export function ServerDetailPage() {
 
           <div>
             <label className="block text-sm font-medium mb-1">
-              Subdomínios (separados por espaço ou vírgula)
+              Subdomínios (opcional — separados por espaço ou vírgula)
             </label>
             <textarea
-              required
               rows={3}
               placeholder="painel api n8n typebot"
               value={subdomains}
@@ -255,13 +270,43 @@ export function ServerDetailPage() {
               }}
               className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
             />
+            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+              Deixe em branco para cadastrar apenas o domínio principal (ex: outrodominio.com.br).
+            </p>
+            {subdomains.trim() !== "" && getCurrentBase() && (
+              <label className="mt-2 flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={includeApex}
+                  onChange={(e) => {
+                    setIncludeApex(e.target.checked);
+                    setDnsPreview(null);
+                  }}
+                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                />
+                Incluir também o domínio principal ({getCurrentBase()})
+              </label>
+            )}
+            {buildCandidateDomains().length > 0 && (
+              <div className="mt-2 text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1">
+                <span>Será adicionado:</span>
+                {buildCandidateDomains().map((d) => (
+                  <code
+                    key={d}
+                    className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-slate-700 dark:text-slate-200"
+                  >
+                    {d}
+                  </code>
+                ))}
+              </div>
+            )}
           </div>
 
           <div>
             <button
               type="button"
               onClick={() => void handleCheckDns()}
-              disabled={!subdomains.trim() || checkingDns}
+              disabled={buildCandidateDomains().length === 0 || checkingDns}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium hover:border-blue-500 disabled:opacity-50"
             >
               {checkingDns ? "Verificando DNS..." : "Pré-verificar DNS antes de salvar"}
