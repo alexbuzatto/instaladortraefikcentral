@@ -293,3 +293,43 @@ def test_rustdesk_releases_parser_and_endpoint(isolated_env, monkeypatch):
         assert err_data["live"] is False
         assert err_data["downloads"] == []
         assert err_data["release_url"].endswith("/releases/latest")
+
+
+def test_rustdesk_client_auto_detects_domains_from_servers_yml(isolated_env, monkeypatch):
+    from app.services import servers_manager
+
+    monkeypatch.setattr(
+        servers_manager,
+        "check_dns_domains",
+        lambda domains: [{"domain": d, "valid": True, "ips": ["170.83.214.246"]} for d in domains],
+    )
+    monkeypatch.setattr(
+        docker_manager,
+        "update_traefik_service_with_rollback",
+        lambda *_args, **_kwargs: (True, "OK"),
+    )
+
+    servers_manager.add_server(
+        name="cidadeconectada",
+        ip="192.168.25.230",
+        port=443,
+        domains=["painel.exemplo.com.br", "rustdesk.riquest.com.br"],
+    )
+    tcp_udp_manager.save_rustdesk("192.168.25.230", web_ports=True)
+
+    detected = tcp_udp_manager.get_rustdesk_client_config()
+    assert detected["public_domain"] == "rustdesk.riquest.com.br"
+    assert detected["api_url"] == "https://rustdesk.riquest.com.br"
+    assert detected["auto_detected"] is True
+    assert detected["saved"] is False
+    assert detected["config_string"]
+
+    saved = tcp_udp_manager.save_rustdesk_client_config(
+        public_domain="rustdesk.riquest.com.br",
+        relay_domain="rustdeskhbbr.riquest.com.br",
+        public_key="PubKeySample123=",
+        api_url="https://rustdesk.riquest.com.br",
+    )
+    assert saved["saved"] is True
+    assert saved["auto_detected"] is False
+    assert saved["public_key"] == "PubKeySample123="

@@ -95,6 +95,8 @@ export interface RustDeskClientConfig {
   api_url: string;
   config_string: string;
   cli_command: string;
+  saved?: boolean;
+  auto_detected?: boolean;
 }
 
 export interface RustDeskDownloadItem {

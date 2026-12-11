@@ -16,7 +16,7 @@ import urllib.request
 from app.config import settings
 from app.services import docker_manager
 from app.services.file_lock import config_lock
-from app.services.servers_manager import check_dns_domains, validate_ip
+from app.services.servers_manager import check_dns_domains, list_servers, validate_ip
 
 
 def _base_dir() -> Path:
@@ -553,7 +553,40 @@ def generate_rustdesk_config_string(
     return b64[::-1]
 
 
-def _format_client_config(data: dict[str, Any]) -> dict[str, Any]:
+def _detect_rustdesk_domains_from_servers() -> dict[str, str]:
+    """Infer RustDesk ID/Relay/API domains already registered in Traefik servers.yml."""
+    try:
+        servers = list_servers()
+    except Exception:
+        return {}
+
+    rd_ip = str(get_rustdesk().get("ip") or "").strip()
+    ordered = sorted(servers, key=lambda s: 0 if rd_ip and s.get("ip") == rd_ip else 1)
+
+    public_domain = ""
+    relay_domain = ""
+    for srv in ordered:
+        for domain in srv.get("domains") or []:
+            d = str(domain).strip().lower()
+            if "rustdesk" not in d:
+                continue
+            if ("hbbr" in d or "relay" in d) and not relay_domain:
+                relay_domain = d
+            elif "hbbr" not in d and "relay" not in d and not public_domain:
+                public_domain = d
+
+    if not public_domain and not relay_domain:
+        return {}
+    return {
+        "public_domain": public_domain,
+        "relay_domain": relay_domain,
+        "api_url": f"https://{public_domain}" if public_domain else "",
+    }
+
+
+def _format_client_config(
+    data: dict[str, Any], *, saved: bool = False, auto_detected: bool = False
+) -> dict[str, Any]:
     public_domain = str(data.get("public_domain") or "").strip()
     relay_domain = str(data.get("relay_domain") or "").strip()
     public_key = str(data.get("public_key") or "").strip()
@@ -572,21 +605,29 @@ def _format_client_config(data: dict[str, Any]) -> dict[str, Any]:
         "api_url": api_url,
         "config_string": config_string,
         "cli_command": cli_command,
+        "saved": saved,
+        "auto_detected": auto_detected,
     }
 
 
 def get_rustdesk_client_config() -> dict[str, Any]:
-    """Read persisted RustDesk client configuration metadata."""
+    """Read persisted RustDesk client configuration metadata, falling back to servers.yml."""
     path = _client_config_path()
-    if not path.exists():
-        return _format_client_config({})
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(raw, dict):
-            return _format_client_config(raw)
-    except (OSError, json.JSONDecodeError):
-        pass
-    return _format_client_config({})
+    if path.exists():
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict) and any(
+                str(raw.get(k) or "").strip()
+                for k in ("public_domain", "relay_domain", "public_key", "api_url")
+            ):
+                return _format_client_config(raw, saved=True, auto_detected=False)
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    detected = _detect_rustdesk_domains_from_servers()
+    if detected:
+        return _format_client_config(detected, saved=False, auto_detected=True)
+    return _format_client_config({}, saved=False, auto_detected=False)
 
 
 def save_rustdesk_client_config(
@@ -605,7 +646,7 @@ def save_rustdesk_client_config(
         "api_url": api_url.strip(),
     }
     path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-    return _format_client_config(payload)
+    return _format_client_config(payload, saved=True, auto_detected=False)
 
 
 def _probe_tcp(host: str, port: int, timeout: float = 2.5) -> dict[str, Any]:
