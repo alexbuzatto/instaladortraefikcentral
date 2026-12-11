@@ -31,6 +31,7 @@ def test_go2rtc_and_rustdesk_coexist_and_rollback(isolated_env, monkeypatch):
 
     assert "--entrypoints.go2rtc-tcp.address=:8555/tcp" in cmds
     assert "--entrypoints.rustdesk-21116-udp.address=:21116/udp" in cmds
+    assert "--entrypoints.rustdesk-21116-udp.udp.timeout=120s" in cmds
     assert "--entrypoints.rustdesk-21118.address=:21118/tcp" in cmds
     assert len(ports) == 11  # 3 base + 2 go2rtc + 6 rustdesk
 
@@ -127,6 +128,7 @@ def test_update_traefik_service_preserves_ingress_8080_and_go2rtc(isolated_env, 
     assert "--entrypoints.go2rtc-tcp.address=:8555/tcp" in new_args
     assert "--entrypoints.rustdesk-21115.address=:21115/tcp" in new_args
     assert "--entrypoints.rustdesk-21116-udp.address=:21116/udp" in new_args
+    assert "--entrypoints.rustdesk-21116-udp.udp.timeout=120s" in new_args
     assert "--entrypoints.rustdesk-21118.address=:21118/tcp" in new_args
     assert "--entrypoints.rustdesk-21119.address=:21119/tcp" in new_args
 

@@ -560,6 +560,7 @@ if enabled == "1":
         '      - "--entrypoints.rustdesk-21115.address=:21115/tcp"\n',
         '      - "--entrypoints.rustdesk-21116-tcp.address=:21116/tcp"\n',
         '      - "--entrypoints.rustdesk-21116-udp.address=:21116/udp"\n',
+        '      - "--entrypoints.rustdesk-21116-udp.udp.timeout=120s"\n',
         '      - "--entrypoints.rustdesk-21117.address=:21117/tcp"\n',
     ]
     if web_ports == "1":
@@ -1467,6 +1468,7 @@ EOF
       - "--entrypoints.rustdesk-21115.address=:21115/tcp"
       - "--entrypoints.rustdesk-21116-tcp.address=:21116/tcp"
       - "--entrypoints.rustdesk-21116-udp.address=:21116/udp"
+      - "--entrypoints.rustdesk-21116-udp.udp.timeout=120s"
       - "--entrypoints.rustdesk-21117.address=:21117/tcp"
 ${RUSTDESK_WEB_ENTRYPOINTS}
       # END RUSTDESK ENTRYPOINTS

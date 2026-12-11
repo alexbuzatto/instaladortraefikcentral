@@ -312,6 +312,7 @@ def _update_compose_rustdesk(compose_path: Path, enabled: bool, web_ports: bool)
             '      - "--entrypoints.rustdesk-21115.address=:21115/tcp"\n',
             '      - "--entrypoints.rustdesk-21116-tcp.address=:21116/tcp"\n',
             '      - "--entrypoints.rustdesk-21116-udp.address=:21116/udp"\n',
+            '      - "--entrypoints.rustdesk-21116-udp.udp.timeout=120s"\n',
             '      - "--entrypoints.rustdesk-21117.address=:21117/tcp"\n',
         ]
         if web_ports:
@@ -449,6 +450,7 @@ def save_rustdesk(ip: str, web_ports: bool = False) -> dict[str, Any]:
             "--entrypoints.rustdesk-21115.address=:21115/tcp",
             "--entrypoints.rustdesk-21116-tcp.address=:21116/tcp",
             "--entrypoints.rustdesk-21116-udp.address=:21116/udp",
+            "--entrypoints.rustdesk-21116-udp.udp.timeout=120s",
             "--entrypoints.rustdesk-21117.address=:21117/tcp",
         ]
         desired_ports = [

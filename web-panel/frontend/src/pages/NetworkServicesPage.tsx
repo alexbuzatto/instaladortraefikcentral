@@ -88,7 +88,7 @@ export function NetworkServicesPage() {
   const [stackIncludeApi, setStackIncludeApi] = useState(true);
   const [stackUsePtBr, setStackUsePtBr] = useState(true);
   const [stackAdminTitle, setStackAdminTitle] = useState("RustDesk Admin");
-  const [stackAlwaysRelay, setStackAlwaysRelay] = useState(false);
+  const [stackAlwaysRelay, setStackAlwaysRelay] = useState(true);
   const [stackShowPreview, setStackShowPreview] = useState(false);
 
   // GPO Script Generator (100% browser-side; password never sent to backend)
@@ -892,8 +892,8 @@ export function NetworkServicesPage() {
                       onChange={(e) => setStackAlwaysRelay(e.target.checked)}
                       className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                     />
-                    Forçar Relay (<code className="font-mono">ALWAYS_USE_RELAY=Y</code> — use se P2P
-                    travar ao abrir a tela)
+                    Forçar Relay (<code className="font-mono">ALWAYS_USE_RELAY=Y</code> — recomendado
+                    atrás do Traefik Central para conexão em ~1s sem espera de P2P)
                   </label>
                 </div>
 
