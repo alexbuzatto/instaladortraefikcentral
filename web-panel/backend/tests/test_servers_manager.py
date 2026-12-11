@@ -101,3 +101,35 @@ def test_diagnose_fix_and_backup_restore_cleanup(isolated_env):
     clean = servers_manager.cleanup_backups(keep=2)
     assert clean["kept_per_group"] == 2
     assert len(servers_manager.list_backups()) <= 2
+
+
+def test_cleanup_backups_includes_acme_and_dynamic_groups(isolated_env):
+    import os
+    import time
+
+    base = Path(isolated_env["traefik_dir"])
+    dyn = base / "dynamic-config"
+    backups_dir = base / "backups"
+    backups_dir.mkdir(parents=True, exist_ok=True)
+
+    now = time.time()
+    for idx in range(8):
+        p = backups_dir / f"acme.json.bak.20261211_10000{idx}"
+        p.write_text("{}", encoding="utf-8")
+        os.utime(p, (now + idx, now + idx))
+
+    for idx in range(7):
+        p = dyn / f"rustdesk.yml.bak.20261211_10000{idx}"
+        p.write_text("tcp: {}", encoding="utf-8")
+        os.utime(p, (now + idx, now + idx))
+
+    listed = servers_manager.list_backups()
+    acme_items = [b for b in listed if b["filename"].startswith("acme.json.bak.")]
+    assert len(acme_items) == 8
+    assert all(b["restorable"] is False for b in acme_items)
+    assert all(b["target"] == "acme.json (backups/)" for b in acme_items)
+
+    clean = servers_manager.cleanup_backups(keep=5)
+    assert clean["removed_count"] == 5
+    assert len(list(backups_dir.glob("acme.json.bak.*"))) == 5
+    assert len(list(dyn.glob("rustdesk.yml.bak.*"))) == 5

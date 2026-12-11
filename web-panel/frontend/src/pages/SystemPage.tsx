@@ -73,7 +73,7 @@ export function SystemPage() {
   const handleCleanup = async () => {
     try {
       const res = await api.cleanupBackups(5);
-      notify(`${res.removed_count} backup(s) antigo(s) removido(s) (mantidos últimos 5).`);
+      notify(`${res.removed_count} backup(s) antigo(s) removido(s) (mantidos últimos 5 por tipo).`);
       await loadTab();
     } catch (err) {
       notify(err instanceof Error ? err.message : "Erro na limpeza.", "error");
@@ -231,7 +231,7 @@ export function SystemPage() {
               className="inline-flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-2 text-sm font-medium hover:border-blue-400"
             >
               <Trash2 className="h-4 w-4 text-amber-500" />
-              Limpar antigos (manter últimos 5)
+              Limpar antigos (manter 5 por tipo)
             </button>
           </div>
 
@@ -258,18 +258,26 @@ export function SystemPage() {
                     <tr key={b.filename}>
                       <td className="px-5 py-3 font-mono text-xs">{b.filename}</td>
                       <td className="px-5 py-3 text-xs">{b.target}</td>
-                      <td className="px-5 py-3 text-xs">{b.size_bytes} B</td>
+                      <td className="px-5 py-3 text-xs">
+                        {b.size_bytes >= 1024
+                          ? `${(b.size_bytes / 1024).toFixed(1)} KB`
+                          : `${b.size_bytes} B`}
+                      </td>
                       <td className="px-5 py-3 text-xs text-slate-500">
                         {new Date(b.modified_at).toLocaleString("pt-BR")}
                       </td>
                       <td className="px-5 py-3 text-right">
-                        <button
-                          onClick={() => void handleRestore(b.filename)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-blue-200 dark:border-blue-800 text-blue-600 dark:text-blue-400 px-2.5 py-1 text-xs font-medium hover:bg-blue-50 dark:hover:bg-blue-950/40"
-                        >
-                          <ArchiveRestore className="h-3.5 w-3.5" />
-                          Restaurar
-                        </button>
+                        {b.restorable === false ? (
+                          <span className="text-xs text-slate-400">Backup SSL</span>
+                        ) : (
+                          <button
+                            onClick={() => void handleRestore(b.filename)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-blue-200 dark:border-blue-800 text-blue-600 dark:text-blue-400 px-2.5 py-1 text-xs font-medium hover:bg-blue-50 dark:hover:bg-blue-950/40"
+                          >
+                            <ArchiveRestore className="h-3.5 w-3.5" />
+                            Restaurar
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))

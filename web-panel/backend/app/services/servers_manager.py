@@ -600,22 +600,35 @@ def list_backups() -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     dyn = _dynamic_dir()
     base = Path(settings.TRAEFIK_DIR)
+    backups_dir = base / "backups"
 
     candidates: list[Path] = []
     if dyn.exists():
         candidates.extend(dyn.glob("*.bak.*"))
     if base.exists():
         candidates.extend(base.glob("docker-compose.yml.bak.*"))
+    if backups_dir.exists():
+        candidates.extend(backups_dir.glob("*.bak.*"))
 
     for path in candidates:
         if not path.is_file():
             continue
         stat = path.stat()
         target = _backup_target_path(path.name)
+        if target is not None:
+            target_label = target.name
+            restorable = True
+        elif path.name.startswith("acme.json.bak."):
+            target_label = "acme.json (backups/)"
+            restorable = False
+        else:
+            target_label = "desconhecido"
+            restorable = False
         items.append(
             {
                 "filename": path.name,
-                "target": target.name if target else "desconhecido",
+                "target": target_label,
+                "restorable": restorable,
                 "size_bytes": stat.st_size,
                 "modified_at": datetime.fromtimestamp(stat.st_mtime).isoformat(),
                 "mtime": stat.st_mtime,
@@ -647,21 +660,28 @@ def cleanup_backups(keep: int = 5) -> dict[str, Any]:
     """Keep the newest `keep` backups per config prefix and remove older ones."""
     dyn = _dynamic_dir()
     base = Path(settings.TRAEFIK_DIR)
+    backups_dir = base / "backups"
     removed: list[str] = []
 
-    groups: list[list[Path]] = []
-    if dyn.exists():
-        groups.append(sorted(dyn.glob("servers.yml.bak.*"), key=lambda p: p.stat().st_mtime, reverse=True))
-        groups.append(sorted(dyn.glob("go2rtc.yml.bak.*"), key=lambda p: p.stat().st_mtime, reverse=True))
-        groups.append(sorted(dyn.glob("rustdesk.yml.bak.*"), key=lambda p: p.stat().st_mtime, reverse=True))
-    if base.exists():
-        groups.append(
-            sorted(base.glob("docker-compose.yml.bak.*"), key=lambda p: p.stat().st_mtime, reverse=True)
-        )
+    groups_map: dict[tuple[str, str], list[Path]] = {}
+    for scope, directory in (
+        ("dynamic", dyn),
+        ("base", base),
+        ("backups", backups_dir),
+    ):
+        if not directory.exists():
+            continue
+        glob_pat = "docker-compose.yml.bak.*" if scope == "base" else "*.bak.*"
+        for path in directory.glob(glob_pat):
+            if not path.is_file():
+                continue
+            prefix = path.name.split(".bak.", 1)[0]
+            groups_map.setdefault((scope, prefix), []).append(path)
 
     with config_lock(_lock_file()):
-        for files in groups:
-            for old_file in files[keep:]:
+        for files in groups_map.values():
+            ordered = sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)
+            for old_file in ordered[keep:]:
                 try:
                     old_file.unlink()
                     removed.append(old_file.name)

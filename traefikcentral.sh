@@ -41,13 +41,43 @@ pausar()    { echo -e "\n${YELLOW}Pressione ENTER para continuar...${NC}"; read 
 # LIMPAR BACKUPS ANTIGOS (mantém só os últimos N)
 # ============================================================================
 limpar_backups() {
-    local MAX=${1:-5}
-    local BAK_DIR="/root/traefik-central/dynamic-config"
-    local BAKS=($(ls -1t "$BAK_DIR/servers.yml.bak."* "$BAK_DIR/servers.yml.bak.diag."* 2>/dev/null))
-    local COUNT=${#BAKS[@]}
-    [ "$COUNT" -le "$MAX" ] && return
-    local REMOVE=$((COUNT - MAX))
-    for bak in "${BAKS[@]:$MAX}"; do rm -f "$bak"; done
+    local MAX="${1:-5}"
+    local VERBOSE="${2:-}"
+    local BASE_DIR="/root/traefik-central"
+    local DYN_DIR="$BASE_DIR/dynamic-config"
+    local ACME_DIR="$BASE_DIR/backups"
+    local TOTAL_REMOVED=0
+    local PATTERN
+
+    local PATTERNS=(
+        "$DYN_DIR/servers.yml.bak.*"
+        "$DYN_DIR/rustdesk.yml.bak.*"
+        "$DYN_DIR/go2rtc.yml.bak.*"
+        "$BASE_DIR/docker-compose.yml.bak.*"
+        "$ACME_DIR/acme.json.bak.*"
+    )
+
+    for PATTERN in "${PATTERNS[@]}"; do
+        local BAKS=()
+        mapfile -t BAKS < <(ls -1t $PATTERN 2>/dev/null || true)
+        local COUNT=${#BAKS[@]}
+        if [ "$COUNT" -gt "$MAX" ]; then
+            local bak
+            for bak in "${BAKS[@]:$MAX}"; do
+                if rm -f "$bak"; then
+                    TOTAL_REMOVED=$((TOTAL_REMOVED + 1))
+                fi
+            done
+        fi
+    done
+
+    if [ "$VERBOSE" = "verbose" ]; then
+        if [ "$TOTAL_REMOVED" -gt 0 ]; then
+            ok "${TOTAL_REMOVED} backup(s) antigo(s) removido(s) (mantidos últimos ${MAX} por tipo)."
+        else
+            info "Nenhum backup excedente encontrado (máx. ${MAX} por tipo)."
+        fi
+    fi
 }
 
 # ============================================================================
@@ -2015,7 +2045,7 @@ sincronizar_certificados() {
     local ACME_BACKUP_DIR="/root/traefik-central/backups"
     local ACME_BACKUP="$ACME_BACKUP_DIR/acme.json.bak.$(date +%Y%m%d_%H%M%S)"
     mkdir -p "$ACME_BACKUP_DIR"
-    docker exec "$CONTAINER" sh -c "cat /etc/traefik/certificates/acme.json" > "$ACME_BACKUP" 2>/dev/null && ok "Backup: $ACME_BACKUP" || warn "Não foi possível fazer backup do acme.json"
+    docker exec "$CONTAINER" sh -c "cat /etc/traefik/certificates/acme.json" > "$ACME_BACKUP" 2>/dev/null && { ok "Backup: $ACME_BACKUP"; limpar_backups; } || warn "Não foi possível fazer backup do acme.json"
 
     step "Verificando certificados vs domínios..."
 
@@ -2731,7 +2761,7 @@ while true; do
         6) listar_servidores; pausar ;;
         7) verificar_certificados; pausar ;;
         8) diagnosticar_e_corrigir; pausar ;;
-        9) limpar_backups; pausar ;;
+        9) limpar_backups 5 verbose; pausar ;;
         10) aplicar_fila_certificados; pausar ;;
         11) listar_dominios_sem_dns; pausar ;;
         12) gerenciar_painel_web; pausar ;;

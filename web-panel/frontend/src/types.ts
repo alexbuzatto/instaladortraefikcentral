@@ -139,6 +139,7 @@ export interface NetworkTestResult {
 export interface BackupItem {
   filename: string;
   target: string;
+  restorable?: boolean;
   size_bytes: number;
   modified_at: string;
 }
