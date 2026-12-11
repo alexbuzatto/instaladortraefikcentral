@@ -125,9 +125,36 @@ def test_setup_rbac_and_permissions_flow(isolated_env, monkeypatch):
                 == 403
             )
 
+            # Regular user CAN read network services & releases (read-only view), but CANNOT mutate Traefik TCP/UDP config
+            assert op_client.get("/api/services/network", headers=op_hdr).status_code == 200
+            assert (
+                op_client.put(
+                    "/api/services/rustdesk",
+                    headers=op_hdr,
+                    json={"ip": "192.168.25.230", "web_ports": True},
+                ).status_code
+                == 403
+            )
+            assert op_client.delete("/api/services/rustdesk", headers=op_hdr).status_code == 403
+            assert (
+                op_client.put(
+                    "/api/services/go2rtc",
+                    headers=op_hdr,
+                    json={"ip": "192.168.25.200", "public_port": 8555, "target_port": 8555},
+                ).status_code
+                == 403
+            )
+            assert (
+                op_client.put(
+                    "/api/services/rustdesk/client-config",
+                    headers=op_hdr,
+                    json={"public_domain": "rustdesk.riquest.com.br"},
+                ).status_code
+                == 403
+            )
+
             # Cannot access Super Admin endpoints
             assert op_client.get("/api/users", headers=op_hdr).status_code == 403
-            assert op_client.get("/api/services/network", headers=op_hdr).status_code == 403
             assert op_client.get("/api/system/diagnostics", headers=op_hdr).status_code == 403
             assert (
                 op_client.post(

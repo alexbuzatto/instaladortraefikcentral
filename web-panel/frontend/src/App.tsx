@@ -36,10 +36,7 @@ function AppRoutes() {
         <Route path="/servers" element={<ServersPage />} />
         <Route path="/servers/:serverName" element={<ServerDetailPage />} />
         <Route path="/ssl" element={<SslDnsPage />} />
-        <Route
-          path="/network"
-          element={isAdmin ? <NetworkServicesPage /> : <Navigate to="/" replace />}
-        />
+        <Route path="/network" element={<NetworkServicesPage />} />
         <Route path="/users" element={isAdmin ? <UsersPage /> : <Navigate to="/" replace />} />
         <Route path="/system" element={<SystemPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />

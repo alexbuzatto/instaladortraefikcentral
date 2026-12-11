@@ -28,6 +28,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { Badge } from "../components/Badge";
+import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
 import { api } from "../lib/api";
 import {
@@ -48,6 +49,8 @@ type GuideService = "rustdesk" | "go2rtc";
 type FirewallTab = "generic" | "mikrotik" | "linux";
 
 export function NetworkServicesPage() {
+  const { user } = useAuth();
+  const isAdmin = user?.role === "super_admin";
   const { notify } = useToast();
   const [loading, setLoading] = useState(true);
 
@@ -569,6 +572,15 @@ export function NetworkServicesPage() {
           <Badge variant="blue">LADO DO SERVIDOR</Badge>
         </div>
 
+        {!isAdmin && (
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 px-4 py-2.5 text-xs text-slate-600 dark:text-slate-300 flex items-center gap-2">
+            <Info className="h-4 w-4 text-blue-600 dark:text-blue-400 shrink-0" />
+            Modo visualização — alterações de portas TCP/UDP no Traefik Central são exclusivas do
+            Super Admin. Você pode testar portas, baixar o app, copiar dados do cliente e gerar
+            scripts normalmente.
+          </div>
+        )}
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* go2rtc */}
         <form
@@ -595,10 +607,11 @@ export function NetworkServicesPage() {
             <input
               type="text"
               required
+              disabled={!isAdmin}
               placeholder="192.168.25.200"
               value={goIp}
               onChange={(e) => setGoIp(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none disabled:opacity-60"
             />
           </div>
 
@@ -608,11 +621,12 @@ export function NetworkServicesPage() {
               <input
                 type="number"
                 required
+                disabled={!isAdmin}
                 min={1}
                 max={65535}
                 value={goPublicPort}
                 onChange={(e) => setGoPublicPort(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none disabled:opacity-60"
               />
             </div>
             <div>
@@ -620,11 +634,12 @@ export function NetworkServicesPage() {
               <input
                 type="number"
                 required
+                disabled={!isAdmin}
                 min={1}
                 max={65535}
                 value={goTargetPort}
                 onChange={(e) => setGoTargetPort(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none disabled:opacity-60"
               />
             </div>
           </div>
@@ -646,7 +661,7 @@ export function NetworkServicesPage() {
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
             <div className="flex items-center gap-2">
-              {goEnabled && (
+              {isAdmin && goEnabled && (
                 <button
                   type="button"
                   onClick={() => void handleRemoveGo2Rtc()}
@@ -667,14 +682,16 @@ export function NetworkServicesPage() {
                 {testingGo ? "Testando..." : "Testar Conexão"}
               </button>
             </div>
-            <button
-              type="submit"
-              disabled={savingGo}
-              className="inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white px-4 py-2 text-sm font-semibold"
-            >
-              <Save className="h-4 w-4" />
-              {savingGo ? "Aplicando..." : goEnabled ? "Atualizar go2rtc" : "Habilitar go2rtc"}
-            </button>
+            {isAdmin && (
+              <button
+                type="submit"
+                disabled={savingGo}
+                className="inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white px-4 py-2 text-sm font-semibold"
+              >
+                <Save className="h-4 w-4" />
+                {savingGo ? "Aplicando..." : goEnabled ? "Atualizar go2rtc" : "Habilitar go2rtc"}
+              </button>
+            )}
           </div>
         </form>
 
@@ -703,19 +720,21 @@ export function NetworkServicesPage() {
             <input
               type="text"
               required
+              disabled={!isAdmin}
               placeholder="192.168.25.230"
               value={rdIp}
               onChange={(e) => setRdIp(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none disabled:opacity-60"
             />
           </div>
 
           <label className="flex items-center gap-2 text-sm">
             <input
               type="checkbox"
+              disabled={!isAdmin}
               checked={rdWebPorts}
               onChange={(e) => setRdWebPorts(e.target.checked)}
-              className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+              className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 disabled:opacity-60"
             />
             Incluir portas Web Client (21118/TCP e 21119/TCP)
           </label>
@@ -732,7 +751,7 @@ export function NetworkServicesPage() {
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
             <div className="flex items-center gap-2">
-              {rdEnabled && (
+              {isAdmin && rdEnabled && (
                 <button
                   type="button"
                   onClick={() => void handleRemoveRustDesk()}
@@ -754,14 +773,16 @@ export function NetworkServicesPage() {
                 {testingRd ? "Testando..." : "Testar Portas + UDP"}
               </button>
             </div>
-            <button
-              type="submit"
-              disabled={savingRd}
-              className="inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white px-4 py-2 text-sm font-semibold"
-            >
-              <Save className="h-4 w-4" />
-              {savingRd ? "Aplicando..." : rdEnabled ? "Atualizar RustDesk" : "Habilitar RustDesk"}
-            </button>
+            {isAdmin && (
+              <button
+                type="submit"
+                disabled={savingRd}
+                className="inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white px-4 py-2 text-sm font-semibold"
+              >
+                <Save className="h-4 w-4" />
+                {savingRd ? "Aplicando..." : rdEnabled ? "Atualizar RustDesk" : "Habilitar RustDesk"}
+              </button>
+            )}
           </div>
         </form>
       </div>
@@ -1265,10 +1286,11 @@ export function NetworkServicesPage() {
               </label>
               <input
                 type="text"
+                disabled={!isAdmin}
                 placeholder="rustdesk.empresa.com.br"
                 value={clientDomain}
                 onChange={(e) => setClientDomain(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none disabled:opacity-60"
               />
             </div>
 
@@ -1278,10 +1300,11 @@ export function NetworkServicesPage() {
               </label>
               <input
                 type="text"
+                disabled={!isAdmin}
                 placeholder="Se vazio, usa o mesmo domínio do Servidor ID"
                 value={clientRelay}
                 onChange={(e) => setClientRelay(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none disabled:opacity-60"
               />
             </div>
 
@@ -1291,10 +1314,11 @@ export function NetworkServicesPage() {
               </label>
               <input
                 type="text"
+                disabled={!isAdmin}
                 placeholder="https://rustdesk.empresa.com.br"
                 value={clientApi}
                 onChange={(e) => setClientApi(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none disabled:opacity-60"
               />
             </div>
 
@@ -1304,22 +1328,25 @@ export function NetworkServicesPage() {
               </label>
               <input
                 type="text"
+                disabled={!isAdmin}
                 placeholder="Cole aqui o conteúdo de id_ed25519.pub"
                 value={clientKey}
                 onChange={(e) => setClientKey(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm font-mono focus:border-blue-500 focus:outline-none"
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm font-mono focus:border-blue-500 focus:outline-none disabled:opacity-60"
               />
             </div>
 
             <div className="flex flex-wrap items-center gap-2 pt-1">
-              <button
-                type="submit"
-                disabled={savingClient}
-                className="inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white px-4 py-2 text-sm font-semibold"
-              >
-                <Save className="h-4 w-4" />
-                {savingClient ? "Salvando..." : "Salvar & Gerar Config Cliente"}
-              </button>
+              {isAdmin && (
+                <button
+                  type="submit"
+                  disabled={savingClient}
+                  className="inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white px-4 py-2 text-sm font-semibold"
+                >
+                  <Save className="h-4 w-4" />
+                  {savingClient ? "Salvando..." : "Salvar & Gerar Config Cliente"}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => void handleTestRustDesk()}

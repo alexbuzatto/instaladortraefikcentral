@@ -37,7 +37,7 @@ export function Layout() {
     { to: "/", label: "Visão Geral", icon: LayoutDashboard, show: true },
     { to: "/servers", label: "Servidores & Domínios", icon: Server, show: true },
     { to: "/ssl", label: "Certificados SSL & DNS", icon: ShieldCheck, show: true },
-    { to: "/network", label: "go2rtc & RustDesk", icon: Network, show: isAdmin },
+    { to: "/network", label: "go2rtc & RustDesk", icon: Network, show: true },
     { to: "/users", label: "Usuários & Permissões", icon: Users, show: isAdmin },
     {
       to: "/system",

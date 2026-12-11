@@ -1,4 +1,4 @@
-"""TCP/UDP network routing endpoints for go2rtc and RustDesk (Super Admin only)."""
+"""TCP/UDP network routing endpoints for go2rtc and RustDesk (read/test for all users; mutations Super Admin only)."""
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
@@ -12,7 +12,7 @@ from app.schemas import (
     RustDeskRequest,
     RustDeskTestRequest,
 )
-from app.security import require_super_admin
+from app.security import get_current_user, require_super_admin
 from app.services import tcp_udp_manager
 from app.services.audit_service import log_action
 
@@ -20,7 +20,7 @@ router = APIRouter(prefix="/api/services", tags=["services"])
 
 
 @router.get("/network")
-def get_network_services(_admin: User = Depends(require_super_admin)):
+def get_network_services(_user: User = Depends(get_current_user)):
     """Return current go2rtc, RustDesk, and saved RustDesk client configurations."""
     return {
         "go2rtc": tcp_udp_manager.get_go2rtc(),
@@ -155,7 +155,7 @@ def save_rustdesk_client_config(
 @router.post("/rustdesk/test")
 def test_rustdesk(
     body: RustDeskTestRequest,
-    _admin: User = Depends(require_super_admin),
+    _user: User = Depends(get_current_user),
 ):
     """Run live TCP + UDP handshake probes for RustDesk internally and externally."""
     try:
@@ -171,7 +171,7 @@ def test_rustdesk(
 @router.post("/go2rtc/test")
 def test_go2rtc(
     body: Go2RtcTestRequest,
-    _admin: User = Depends(require_super_admin),
+    _user: User = Depends(get_current_user),
 ):
     """Run live TCP probe for go2rtc internally and optionally externally."""
     try:
@@ -188,7 +188,7 @@ def test_go2rtc(
 @router.get("/rustdesk/releases")
 def get_rustdesk_releases(
     refresh: bool = False,
-    _admin: User = Depends(require_super_admin),
+    _user: User = Depends(get_current_user),
 ):
     """Return official RustDesk client downloads for Windows, macOS, Linux, and Android."""
     return tcp_udp_manager.get_rustdesk_releases(force_refresh=refresh)
