@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     PANEL_DATA_DIR: str = "/data/panel"
     PANEL_JWT_SECRET: str = ""
     PANEL_JWT_EXPIRE_HOURS: int = 24
+    PANEL_JWT_REMEMBER_DAYS: int = 30
     PANEL_ADMIN_USER: str = ""
     PANEL_ADMIN_EMAIL: str = ""
     PANEL_ADMIN_PASSWORD: str = ""

@@ -30,10 +30,11 @@ def verify_password(password: str, password_hash: str) -> bool:
         return False
 
 
-def create_access_token(user: User) -> str:
+def create_access_token(user: User, expire_hours: int | None = None) -> str:
     """Create a signed HS256 JWT token for the given user."""
     now = datetime.now(timezone.utc)
-    expire = now + timedelta(hours=settings.PANEL_JWT_EXPIRE_HOURS)
+    hours = expire_hours if expire_hours is not None else settings.PANEL_JWT_EXPIRE_HOURS
+    expire = now + timedelta(hours=hours)
     payload = {
         "sub": str(user.id),
         "username": user.username,

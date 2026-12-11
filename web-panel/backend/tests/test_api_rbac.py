@@ -213,3 +213,50 @@ def test_setup_rbac_and_permissions_flow(isolated_env, monkeypatch):
         actions = {item["action"] for item in full_audit["items"]}
         assert {"auth.setup", "server.create", "domain.add", "domain.remove", "rustdesk.update"} <= actions
         assert len(servers_manager.list_servers()) == 2
+
+
+def test_login_by_email_case_insensitive_and_remember_me(isolated_env):
+    from app.security import decode_access_token
+
+    with TestClient(app) as client:
+        setup_res = client.post(
+            "/api/auth/setup",
+            json={
+                "username": "master",
+                "email": "master@empresa.com.br",
+                "full_name": "Admin Master",
+                "password": "MasterPassword123",
+            },
+        )
+        assert setup_res.status_code == 201
+
+        # 1. Login using uppercase email + remember_me=True -> 30 days
+        res_long = client.post(
+            "/api/auth/login",
+            json={
+                "username": "MASTER@EMPRESA.COM.BR",
+                "password": "MasterPassword123",
+                "remember_me": True,
+            },
+        )
+        assert res_long.status_code == 200
+        assert res_long.json()["user"]["username"] == "master"
+        cookie_long = res_long.headers.get("set-cookie", "")
+        assert "Max-Age=2592000" in cookie_long
+        payload_long = decode_access_token(res_long.json()["token"])
+        assert payload_long["exp"] - payload_long["iat"] == 30 * 24 * 3600
+
+        # 2. Login using mixed-case username + remember_me=False -> 24 hours
+        res_short = client.post(
+            "/api/auth/login",
+            json={
+                "username": "MaStEr",
+                "password": "MasterPassword123",
+                "remember_me": False,
+            },
+        )
+        assert res_short.status_code == 200
+        cookie_short = res_short.headers.get("set-cookie", "")
+        assert "Max-Age=86400" in cookie_short
+        payload_short = decode_access_token(res_short.json()["token"])
+        assert payload_short["exp"] - payload_short["iat"] == 24 * 3600

@@ -60,10 +60,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  login: (username: string, password: string) =>
+  login: (username: string, password: string, rememberMe = false) =>
     request<{ user: User; token: string }>("/api/auth/login", {
       method: "POST",
-      body: JSON.stringify({ username, password }),
+      body: JSON.stringify({ username, password, remember_me: rememberMe }),
     }),
   logout: () => request<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
   me: () => request<User>("/api/auth/me"),

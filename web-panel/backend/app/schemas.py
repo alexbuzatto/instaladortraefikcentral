@@ -53,8 +53,9 @@ class SetupRequest(BaseModel):
 class LoginRequest(BaseModel):
     """User login payload."""
 
-    username: str = Field(..., min_length=1, max_length=64)
+    username: str = Field(..., min_length=1, max_length=255)
     password: str = Field(..., min_length=1, max_length=128)
+    remember_me: bool = False
 
 
 class LoginResponse(BaseModel):

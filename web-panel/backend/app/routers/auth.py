@@ -1,6 +1,7 @@
 """Authentication and initial setup endpoints."""
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -37,14 +38,20 @@ def _should_use_secure_cookie(request: Request) -> bool:
     return forwarded_proto == "https" or request.url.scheme == "https"
 
 
-def _set_auth_cookie(response: Response, request: Request, token: str) -> None:
+def _set_auth_cookie(
+    response: Response,
+    request: Request,
+    token: str,
+    max_age_hours: int | None = None,
+) -> None:
+    hours = max_age_hours if max_age_hours is not None else settings.PANEL_JWT_EXPIRE_HOURS
     response.set_cookie(
         key=COOKIE_NAME,
         value=token,
         httponly=True,
         samesite="lax",
         secure=_should_use_secure_cookie(request),
-        max_age=settings.PANEL_JWT_EXPIRE_HOURS * 3600,
+        max_age=hours * 3600,
         path="/",
     )
 
@@ -98,8 +105,18 @@ def login(
     response: Response,
     db: Session = Depends(get_db),
 ):
-    """Authenticate user with username and password."""
-    user = db.query(User).filter(User.username == body.username.strip()).first()
+    """Authenticate user with username or email (case-insensitive) and password."""
+    ident = body.username.strip().lower()
+    user = (
+        db.query(User)
+        .filter(
+            or_(
+                func.lower(User.username) == ident,
+                func.lower(User.email) == ident,
+            )
+        )
+        .first()
+    )
     if not user or not verify_password(body.password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -116,8 +133,13 @@ def login(
     db.refresh(user)
 
     log_action(db, user, "auth.login", target=user.username)
-    token = create_access_token(user)
-    _set_auth_cookie(response, request, token)
+    expire_hours = (
+        settings.PANEL_JWT_REMEMBER_DAYS * 24
+        if body.remember_me
+        else settings.PANEL_JWT_EXPIRE_HOURS
+    )
+    token = create_access_token(user, expire_hours=expire_hours)
+    _set_auth_cookie(response, request, token, max_age_hours=expire_hours)
     return {"user": serialize_user(user), "token": token}
 
 
