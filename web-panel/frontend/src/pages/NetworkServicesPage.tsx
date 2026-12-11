@@ -93,7 +93,7 @@ export function NetworkServicesPage() {
 
   // GPO Script Generator (100% browser-side; password never sent to backend)
   const [gpoInstallerPath, setGpoInstallerPath] = useState(
-    "\\\\SEU-SERVIDOR\\DeployRustDesk$\\rustdesk.exe"
+    "\\\\SEU-SERVIDOR\\DeployRustDesk$\\rustdesk.msi"
   );
   const [gpoPassword, setGpoPassword] = useState("");
   const [gpoShowPassword, setGpoShowPassword] = useState(false);
@@ -1632,7 +1632,10 @@ export function NetworkServicesPage() {
                   </p>
                 </div>
               </div>
-              <Badge variant="blue">100% local no navegador</Badge>
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="green">v2 · IPC RustDesk 1.5+</Badge>
+                <Badge variant="blue">100% local no navegador</Badge>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -1646,9 +1649,15 @@ export function NetworkServicesPage() {
                     type="text"
                     value={gpoInstallerPath}
                     onChange={(e) => setGpoInstallerPath(e.target.value)}
-                    placeholder="\\SERVIDOR\DeployRustDesk$\rustdesk.exe"
+                    placeholder="\\SEU-SERVIDOR\DeployRustDesk$\rustdesk-x.x.x-x86_64.msi"
                     className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm font-mono focus:border-blue-500 focus:outline-none"
                   />
+                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    Recomendado: <code className="font-mono">.msi</code> 64-bit com o nome exato do
+                    arquivo no compartilhamento (sempre caminho UNC{" "}
+                    <code className="font-mono">\\SERVIDOR\...</code>, nunca{" "}
+                    <code className="font-mono">C:\</code>).
+                  </p>
                 </div>
 
                 <div>
@@ -1741,16 +1750,29 @@ export function NetworkServicesPage() {
               <div className="space-y-3 text-xs">
                 <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 p-3.5 text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
                   <ShieldAlert className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     <div className="font-semibold">Não coloque o script no NETLOGON / SYSVOL</div>
                     <p>
                       Usuários comuns conseguem ler o <code className="font-mono">NETLOGON</code> e
                       veriam a senha fixa. Crie um compartilhamento oculto dedicado (ex:{" "}
-                      <code className="font-mono">\\SERVIDOR\DeployRustDesk$</code>) dando permissão{" "}
-                      <strong>somente</strong> para <strong>Domain Computers</strong> (Leitura e
-                      Execução) e <strong>Domain Admins</strong> (Controle Total), removendo{" "}
-                      <em>Everyone</em>, <em>Users</em> e <em>Authenticated Users</em>.
+                      <code className="font-mono">\\SEU-SERVIDOR\DeployRustDesk$</code>):
                     </p>
+                    <ul className="list-disc list-inside space-y-0.5">
+                      <li>
+                        <strong>Compartilhamento:</strong>{" "}
+                        <strong>Computadores do domínio</strong> (<em>Domain Computers</em> →{" "}
+                        <strong>Ler</strong>) e <strong>Admins. do domínio</strong> (
+                        <em>Domain Admins</em> → <strong>Controle Total</strong>), removendo{" "}
+                        <em>Todos</em> (<em>Everyone</em>).
+                      </li>
+                      <li>
+                        <strong>NTFS (Segurança — desabilitar herança):</strong>{" "}
+                        <strong>SISTEMA</strong> (<em>SYSTEM</em> → Controle Total),{" "}
+                        <strong>Admins. do domínio</strong> (Controle Total) e{" "}
+                        <strong>Computadores do domínio</strong> (<strong>Ler e executar</strong>),
+                        removendo <em>Usuários</em>, <em>Usuários autenticados</em> e <em>Todos</em>.
+                      </li>
+                    </ul>
                   </div>
                 </div>
 
@@ -1758,30 +1780,70 @@ export function NetworkServicesPage() {
                   <div className="font-semibold text-sm text-slate-900 dark:text-white">
                     Como publicar na GPO (Startup Script)
                   </div>
-                  <ol className="list-decimal list-inside space-y-1.5">
+                  <ol className="list-decimal list-inside space-y-2">
                     <li>
-                      Baixe o instalador oficial 64-bit (
-                      <code className="font-mono">rustdesk-x.x.x-x86_64.exe</code> ou{" "}
-                      <code className="font-mono">.msi</code>) e renomeie para{" "}
-                      <code className="font-mono">rustdesk.exe</code>.
+                      Baixe o instalador oficial <strong>.msi 64-bit</strong> (recomendado para
+                      GPO) na seção de downloads acima e coloque-o com o{" "}
+                      <code className="font-mono">Deploy-RustDesk.ps1</code> na pasta{" "}
+                      <code className="font-mono">DeployRustDesk$</code> (ative{" "}
+                      <em>Extensões de nomes de arquivos</em> no Explorer para evitar extensão
+                      duplicada).
                     </li>
                     <li>
-                      Coloque o instalador e o <code className="font-mono">Deploy-RustDesk.ps1</code>{" "}
-                      na pasta compartilhada <code className="font-mono">DeployRustDesk$</code>.
+                      <strong>Desbloqueie os arquivos baixados</strong> no servidor Windows
+                      (PowerShell como Admin):
+                      <div className="mt-1.5 flex items-center gap-2">
+                        <code className="flex-1 rounded-lg bg-slate-950 text-slate-100 px-3 py-1.5 font-mono truncate">
+                          {'Unblock-File -Path "C:\\DeployRustDesk\\*"'}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleCopy(
+                              "gpo-unblock",
+                              'Unblock-File -Path "C:\\DeployRustDesk\\*"'
+                            )
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-medium hover:border-blue-500 shrink-0"
+                          title="Copiar comando"
+                        >
+                          {copiedId === "gpo-unblock" ? (
+                            <Check className="h-3.5 w-3.5 text-emerald-500" />
+                          ) : (
+                            <Copy className="h-3.5 w-3.5" />
+                          )}
+                          Copiar
+                        </button>
+                      </div>
                     </li>
                     <li>
                       No <code className="font-mono">gpmc.msc</code>:{" "}
                       <strong>
-                        Configuração do Computador → Políticas → Configurações do Windows → Scripts →
-                        Inicialização → aba Scripts do PowerShell
+                        Configuração do Computador → Políticas → Configurações do Windows → Scripts
+                        (Inicialização/Encerramento) → Inicialização → aba Scripts do PowerShell
+                      </strong>
+                      , adicione o caminho UNC (
+                      <code className="font-mono">
+                        \\SEU-SERVIDOR\DeployRustDesk$\Deploy-RustDesk.ps1
+                      </code>
+                      , nunca <code className="font-mono">C:\</code>) e marque{" "}
+                      <strong>Executar primeiro scripts do Windows PowerShell</strong>.
+                    </li>
+                    <li>
+                      Habilite{" "}
+                      <strong>
+                        Sempre aguardar a rede na inicialização do computador e no logon
                       </strong>{" "}
-                      e aponte para o script UNC. Habilite também{" "}
-                      <em>Sempre aguardar a rede na inicialização</em>.
+                      (<em>Modelos Administrativos → Sistema → Logon</em>). Scripts de inicialização
+                      rodam ao <strong>Reiniciar</strong> (<em>Desligar</em> com Inicialização
+                      Rápida pula scripts).
                     </li>
                     <li>
                       Audite em <code className="font-mono">C:\ProgramData\RustDesk-Deploy\deploy.log</code>{" "}
-                      (idempotente por SHA-256: se alterar a senha no script depois, atualiza os PCs
-                      no próximo boot).
+                      (confirme <code className="font-mono">Retorno --password: Done!</code> e{" "}
+                      <code className="font-mono">Validacao pos-reinicio</code>; idempotente por
+                      SHA-256 <code className="font-mono">v2|</code>, atualizando automaticamente
+                      se a senha mudar).
                     </li>
                   </ol>
                 </div>
