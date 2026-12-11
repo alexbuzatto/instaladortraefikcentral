@@ -81,7 +81,25 @@ export function buildRustDeskSwarmStack(opts: RustDeskStackOptions): string {
     "      resources:",
     "        limits:",
     '          cpus: "0.5"',
-    "          memory: 256M",
+    "          memory: 256M"
+  );
+
+  if (opts.includeWebApi && opts.webPorts) {
+    lines.push(
+      "      labels:",
+      "        - traefik.enable=true",
+      `        - traefik.http.routers.rustdesk_ws_id.rule=Host(\`${idDomain}\`) && PathPrefix(\`/ws/id\`)`,
+      "        - traefik.http.routers.rustdesk_ws_id.entrypoints=websecure",
+      "        - traefik.http.routers.rustdesk_ws_id.priority=20",
+      "        - traefik.http.routers.rustdesk_ws_id.tls.certresolver=letsencryptresolver",
+      "        - traefik.http.routers.rustdesk_ws_id.tls=true",
+      "        - traefik.http.routers.rustdesk_ws_id.service=rustdesk_ws_id",
+      "        - traefik.http.services.rustdesk_ws_id.loadbalancer.server.port=21118",
+      "        - traefik.http.services.rustdesk_ws_id.loadbalancer.passHostHeader=true"
+    );
+  }
+
+  lines.push(
     "",
     "## --------------------------- HBBR --------------------------- ##",
     "",
@@ -131,6 +149,21 @@ export function buildRustDeskSwarmStack(opts: RustDeskStackOptions): string {
     '          cpus: "1"',
     "          memory: 512M"
   );
+
+  if (opts.includeWebApi && opts.webPorts) {
+    lines.push(
+      "      labels:",
+      "        - traefik.enable=true",
+      `        - traefik.http.routers.rustdesk_ws_relay.rule=Host(\`${idDomain}\`) && PathPrefix(\`/ws/relay\`)`,
+      "        - traefik.http.routers.rustdesk_ws_relay.entrypoints=websecure",
+      "        - traefik.http.routers.rustdesk_ws_relay.priority=20",
+      "        - traefik.http.routers.rustdesk_ws_relay.tls.certresolver=letsencryptresolver",
+      "        - traefik.http.routers.rustdesk_ws_relay.tls=true",
+      "        - traefik.http.routers.rustdesk_ws_relay.service=rustdesk_ws_relay",
+      "        - traefik.http.services.rustdesk_ws_relay.loadbalancer.server.port=21119",
+      "        - traefik.http.services.rustdesk_ws_relay.loadbalancer.passHostHeader=true"
+    );
+  }
 
   if (opts.includeWebApi) {
     lines.push(
