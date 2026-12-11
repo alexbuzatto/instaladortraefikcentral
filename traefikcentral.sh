@@ -906,7 +906,7 @@ instalar_ou_atualizar_painel_web() {
         erro "Falha no deploy da stack traefik-central-panel."
         return 1
     fi
-    docker service update --force --no-resolve-image traefik-central-panel_traefik-panel >/dev/null 2>&1 || true
+    forcar_atualizacao_servico_painel >/dev/null 2>&1 || true
 
     for i in $(seq 1 20); do
         REPLICAS=$(docker service ls --filter "name=traefik-central-panel_traefik-panel" --format "{{.Replicas}}" 2>/dev/null | head -1)
@@ -930,6 +930,19 @@ limpar_imagens_antigas_painel() {
     ok "Limpeza concluída (imagens em uso preservadas)."
 }
 
+forcar_atualizacao_servico_painel() {
+    sleep 2
+    local ATTEMPT
+    for ATTEMPT in 1 2 3; do
+        if docker service update --force --no-resolve-image traefik-central-panel_traefik-panel; then
+            return 0
+        fi
+        warn "Swarm ainda reconciliando o serviço (tentativa ${ATTEMPT}/3)..."
+        sleep 3
+    done
+    return 1
+}
+
 atualizar_imagem_painel_web() {
     header "🔄 ATUALIZAR PAINEL WEB (DO GITHUB)"
     local STACK_FILE="/root/traefik-central/panel-stack.yml"
@@ -943,7 +956,7 @@ atualizar_imagem_painel_web() {
 
     step "Atualizando serviço..."
     if docker stack deploy --resolve-image never -c "$STACK_FILE" traefik-central-panel && \
-        docker service update --force --no-resolve-image traefik-central-panel_traefik-panel; then
+        forcar_atualizacao_servico_painel; then
         for i in $(seq 1 15); do
             REPLICAS=$(docker service ls --filter "name=traefik-central-panel_traefik-panel" --format "{{.Replicas}}" 2>/dev/null | head -1)
             [ "$REPLICAS" = "1/1" ] && break
